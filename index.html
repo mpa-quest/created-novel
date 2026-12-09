@@ -35,7 +35,7 @@ const kvDel=async k=>{const d=await idb();return new Promise((res,rej)=>{const t
 const warn=on=>{const w=document.getElementById('warn');if(w)w.hidden=!on};
 const defaultWL=()=>({cur:'main',list:[{id:'main',name:''}],series:[]});
 let WL=defaultWL();
-const persist=()=>{kvSet('S:'+WL.cur,S).then(()=>{warn(false);stampLocal(WL.cur)}).catch(()=>warn(true))};
+const persist=()=>{kvSet('S:'+WL.cur,S).then(()=>warn(false)).catch(()=>warn(true))};
 const persistWL=()=>{kvSet('WL',WL).catch(()=>warn(true))};
 const SK='sousaku-sync-v1',ST={cfg:null,srv:{},remote:{},local:{},dirty:{},up:{},nk:false,del:[]};
 try{Object.assign(ST,JSON.parse(localStorage.getItem(SK)||'{}'))}catch(e){}
@@ -50,13 +50,17 @@ const setStat=t=>{SS=t;['sync','sync2'].forEach(i=>{const e=document.getElementB
 const touch=id=>{if(ST.cfg){ST.dirty[id]=true;stSave();clearTimeout(pt);pt=setTimeout(syncDirty,3000)}};
 let pst=null;
 const flushPersist=()=>{if(pst){clearTimeout(pst);pst=null;persist()}};
-const save=()=>{if(!pst)pst=setTimeout(()=>{pst=null;persist()},400);touch(WL.cur);return true};
+const save=()=>{stampLocal(WL.cur);if(!pst)pst=setTimeout(()=>{pst=null;persist()},400);touch(WL.cur);return true};
 const saveWL=()=>{persistWL();touch('index')};
 const call=async o=>{const r=await fetch(ST.cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({token:ST.cfg.token,id:'main'},o))});return r.json()};
 const getData=async id=>id==='index'?{list:WL.list,series:WL.series}:id===WL.cur?S:id.startsWith('sr')?(id===curSid()?SRD:await kvGet('SR:'+id)):await kvGet('S:'+id);
 const wname=id=>{const w=WL.list.find(x=>x.id===id);return (w&&w.name)||'（無題）'};
 const conflictMsg=id=>'競合：'+(id==='index'?'作品一覧':'「'+wname(id)+'」')+'は別の端末でも更新されています。「保存」タブで選んでください';
-const push=async(id,force)=>{id=id||WL.cur;if(!ST.cfg)return;setStat('同期中…');try{const data=await getData(id);if(!data)return;if(id!=='index'&&!(await uploadImgs(data))){setStat('画像の送信に失敗しました（あとで再試行します）');return}const r=await call({id,op:'put',data,base:force?-1:(ST.srv[id]||0)});if(r.ok){ST.srv[id]=r.updated;ST.remote[id]=r.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}else if(r.error==='conflict')setStat(conflictMsg(id));else setStat('同期エラー：'+r.error)}catch(e){setStat('オフライン（あとで同期します）')}};
+const push=async(id,force)=>{id=id||WL.cur;if(!ST.cfg)return;setStat('同期中…');try{const data=await getData(id);if(!data)return;if(id!=='index'&&!(await uploadImgs(data))){setStat('画像の送信に失敗しました（あとで再試行します）');return}const r=await call({id,op:'put',data,base:force?-1:(ST.srv[id]||0)});if(r.ok){ST.srv[id]=r.updated;ST.remote[id]=r.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}else if(r.error==='conflict'){
+  const latest=await call({id,op:'get'}),localData=await getData(id);
+  if(latest.ok&&latest.data&&JSON.stringify(localData)===JSON.stringify(latest.data)){ST.srv[id]=latest.updated;ST.remote[id]=latest.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
+  else setStat(conflictMsg(id))
+}else setStat('同期エラー：'+r.error)}catch(e){setStat('オフライン（あとで同期します）')}};
 const syncDirty=async()=>{if(!ST.cfg)return;await flushDel();for(const id of ['index',...WL.list.map(w=>w.id),...WL.series.map(s=>s.id)])if(ST.dirty[id])await push(id)};
 const localHas=async id=>{if(id==='index')return JSON.stringify([WL.list,WL.series])!==JSON.stringify([defaultWL().list,[]]);if(id.startsWith('sr')){if(id===curSid())return JSON.stringify(SRD)!==JSON.stringify(normSR(null));try{return !!(await kvGet('SR:'+id))}catch(e){return false}}if(id===WL.cur)return JSON.stringify(S)!==JSON.stringify(blank());try{return !!(await kvGet('S:'+id))}catch(e){return false}};
 const loadCur=async()=>{let d=null;try{d=await kvGet('S:'+WL.cur)}catch(e){}S=d?Object.assign(blank(),d):blank();SEL.chars=0;SEL.cg=-1;SEL.r={sc:'w',gi:0,ii:-1};migrate();await loadSR();applyShared();await migImgs();await loadImgs()};
@@ -72,7 +76,11 @@ const pullDoc=async(id,force)=>{if(!ST.cfg)return;setStat('同期中…');try{
   if(!r.data){await push(id,true);return}
   const dirty=ST.dirty[id]||((ST.srv[id]||0)===0&&await localHas(id));
   if(force||(!dirty&&r.updated>(ST.srv[id]||0))){await applyDoc(id,r.data);ST.srv[id]=r.updated;ST.remote[id]=r.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
-  else if(dirty&&r.updated!==(ST.srv[id]||0))setStat(conflictMsg(id));
+  else if(dirty&&r.updated!==(ST.srv[id]||0)){
+    const localData=await getData(id);
+    if(JSON.stringify(localData)===JSON.stringify(r.data)){ST.srv[id]=r.updated;ST.remote[id]=r.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
+    else setStat(conflictMsg(id))
+  }
   else if(dirty)await push(id);
   else setStat('同期済み')}catch(e){setStat('オフライン（あとで同期します）')}};
 const pull=async force=>{if(!ST.cfg)return;await pullDoc('index');if(curSid())await pullDoc(curSid());await pullDoc(WL.cur,force);fetchMissing()};
