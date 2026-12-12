@@ -1571,3 +1571,57 @@ details.aimsd > summary {
     padding: 5px 3px;
   }
 }
+
+
+.update-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  margin: 14px 0 8px;
+}
+
+.update-times > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.update-times span {
+  color: var(--sub);
+  font-size: 13px;
+}
+
+.update-times time {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+
+.im-order {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  left: 4px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.im-order button {
+  position: static;
+  min-width: 30px;
+  padding: 2px 8px;
+  background: rgba(0, 0, 0, 0.68);
+  color: #ffffff;
+  font-size: 14px;
+  pointer-events: auto;
+}
+
+.im-order button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

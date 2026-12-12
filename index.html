@@ -1017,7 +1017,14 @@ const CF=[['name','名前','i'],['ruby','ふりがな','i'],['role','立場・�
 const arm=(b,orig,txt)=>{if(b.classList.contains('armed'))return true;b.classList.add('armed');b.textContent=txt||'もう一度押して削除';setTimeout(()=>{b.classList.remove('armed');b.textContent=orig},3000);return false};
 const tgt=t=>{const p=t.split('.');return p[0]==='chars'?S.chars[+p[1]]:(p[1]==='s'?SRD.refs:S.refs)[+p[2]].items[+p[3]]};
 const shrink=f=>new Promise((res,rej)=>{const fr=new FileReader();fr.onerror=rej;fr.onload=()=>{const im=new Image();im.onerror=rej;im.onload=()=>{const r=Math.min(1,640/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*r);c.height=Math.round(im.height*r);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',0.72))};im.src=fr.result};fr.readAsDataURL(f)});
-const imgs=(o,t)=>(RO&&!(o.imgs||[]).length)?'':`<div class="imgs">${(o.imgs||[]).map((u,k)=>`<span class="im"><img src="${IMG[u]||BLANK}" data-iid="${u}" alt="イメージ画像">${RO?'':`<button data-act="imdel" data-t="${t}" data-j="${k}" aria-label="画像を削除">×</button>`}</span>`).join('')}${RO?'':`<label class="addimg">＋ 画像<input type="file" accept="image/*" multiple data-t="${t}" aria-label="画像を追加"></label>`}</div>`;
+const imgs=(o,t)=>{
+  const list=o.imgs||[],isCharacter=t.indexOf('chars.')===0;
+  if(RO&&!list.length)return '';
+  return '<div class="imgs">'+list.map((u,k)=>{
+    const move=!RO&&isCharacter&&list.length>1?'<div class="im-order"><button data-act="imove" data-t="'+t+'" data-j="'+k+'" data-delta="-1" '+(k===0?'disabled':'')+' aria-label="画像を上へ">↑</button><button data-act="imove" data-t="'+t+'" data-j="'+k+'" data-delta="1" '+(k===list.length-1?'disabled':'')+' aria-label="画像を下へ">↓</button></div>':'';
+    return '<span class="im"><img src="'+(IMG[u]||BLANK)+'" data-iid="'+u+'" alt="イメージ画像">'+move+(RO?'':'<button data-act="imdel" data-t="'+t+'" data-j="'+k+'" aria-label="画像を削除">×</button>')+'</span>'
+  }).join('')+(RO?'':'<label class="addimg">＋ 画像<input type="file" accept="image/*" multiple data-t="'+t+'" aria-label="画像を追加"></label>')+'</div>'
+};
 const VIEWS={
   ov:()=>`<p class="hint">書き始める前に、作品の軸を短い言葉で決めておく欄です。</p>`+
     ta('ログライン（誰が・何を求め・何が立ちはだかるかを1文で）','data-p="ov.logline"',S.ov.logline,3)+
@@ -1196,6 +1203,7 @@ document.addEventListener('click',async e=>{document.querySelectorAll('details.m
   if(act==='spull'){if(!arm(b,'サーバーから読み込む','この端末の内容が置き換わります。もう一度押す'))return;pull(true);return}
   if(act==='spush'){if(!arm(b,'この端末で上書き','サーバーの内容が置き換わります。もう一度押す'))return;push(WL.cur,true);return}
   if(act==='xp'){X[k]=!X[k];render();return}
+  if(act==='imove'){if(b.dataset.t.indexOf('chars.')!==0)return;const owner=tgt(b.dataset.t),from=+b.dataset.j,to=from+(+b.dataset.delta);if(!owner||!Array.isArray(owner.imgs)||to<0||to>=owner.imgs.length)return;[owner.imgs[from],owner.imgs[to]]=[owner.imgs[to],owner.imgs[from]];savesc(b.dataset.t);render();return}
   if(act==='imdel'){if(!arm(b,'×','削除？'))return;tgt(b.dataset.t).imgs.splice(+b.dataset.j,1);savesc(b.dataset.t);render();return}
   if(act==='xadd'){const c=S.chars[i];(c.extra=c.extra||[]).push({k:'',v:''});save();render();const el=document.querySelector('[data-x="'+i+'.'+(c.extra.length-1)+'"][data-xk="k"]');if(el)el.focus();return}
   if(act==='xdel'){if(!b.classList.contains('armed')){b.classList.add('armed');b.textContent='もう一度押して削除';setTimeout(()=>{b.classList.remove('armed');b.textContent='削除'},3000);return}S.chars[i].extra.splice(+b.dataset.j,1);save();render();return}
