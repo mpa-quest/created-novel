@@ -100,7 +100,7 @@ const setImg=id=>document.querySelectorAll('img[data-iid="'+id+'"]').forEach(im=
 const uploadImgs=async d=>{for(const id of refIds(d)){if(ST.up[id])continue;const v=IMG[id]||await kvGet('I:'+id);if(!v)continue;const r=await call({op:'imgput',iid:id,data:v});if(!r.ok)return false;ST.up[id]=1;stSave();if(ST.nk)kvDel('I:'+id).catch(()=>{})}return true};
 const fetchMissing=async()=>{if(!ST.cfg||fm||ST.nk)return;fm=true;try{for(const id of allIds()){if(IMG[id])continue;const r=await call({op:'imgget',iid:id});if(r.ok&&r.data){IMG[id]=r.data;ST.up[id]=1;kvSet('I:'+id,r.data).catch(()=>{});setImg(id)}}stSave()}catch(e){}fm=false};
 const exportJson=()=>JSON.stringify(Object.assign({},S,{_imgs:Object.fromEntries(refIds().filter(id=>IMG[id]).map(id=>[id,IMG[id]]))}));
-let RO=false,lastTab=null;const EDIT={ov:false,plot:false,scenes:false,chars:false,refs:false,fs:false,memo:false};
+let RO=false,lastTab=null,charImageView='thumb';const EDIT={ov:false,plot:false,scenes:false,chars:false,refs:false,fs:false,memo:false};
 const modeBar=()=>`<div class="modebar"><button class="sec" data-act="mode">${RO?'✎ 編集モードにする':'閲覧モードにする'}</button><span class="hint">${RO?'いまは閲覧モードです。長い文章も、そのまま読めます。':'いまは編集モードです。'}</span></div>`;
 const SEL={chars:0,cg:-1,w:null,f:null,scene:null,scenePart:'',r:{sc:'w',gi:0,ii:-1}};
 let writeReading=false;
@@ -1020,10 +1020,22 @@ const shrink=f=>new Promise((res,rej)=>{const fr=new FileReader();fr.onerror=rej
 const imgs=(o,t)=>{
   const list=o.imgs||[],isCharacter=t.indexOf('chars.')===0;
   if(RO&&!list.length)return '';
-  return '<div class="imgs">'+list.map((u,k)=>{
-    const move=!RO&&isCharacter&&list.length>1?'<div class="im-order"><button data-act="imove" data-t="'+t+'" data-j="'+k+'" data-delta="-1" '+(k===0?'disabled':'')+' aria-label="画像を上へ">↑</button><button data-act="imove" data-t="'+t+'" data-j="'+k+'" data-delta="1" '+(k===list.length-1?'disabled':'')+' aria-label="画像を下へ">↓</button></div>':'';
+  const add=RO?'':'<label class="addimg">＋ 画像<input type="file" accept="image/*" multiple data-t="'+t+'" aria-label="画像を追加"></label>';
+  if(!isCharacter)return '<div class="imgs">'+list.map((u,k)=>'<span class="im"><img src="'+(IMG[u]||BLANK)+'" data-iid="'+u+'" alt="イメージ画像">'+(RO?'':'<button data-act="imdel" data-t="'+t+'" data-j="'+k+'" aria-label="画像を削除">×</button>')+'</span>').join('')+add+'</div>';
+  const viewbar=list.length?'<div class="char-img-view"><button type="button" class="sec" data-act="imgview" data-mode="thumb" aria-label="サムネイル表示" aria-pressed="'+(charImageView==='thumb')+'">▦</button><button type="button" class="sec" data-act="imgview" data-mode="list" aria-label="リスト表示" aria-pressed="'+(charImageView==='list')+'">☷</button></div>':'';
+  if(charImageView==='list'){
+    const rows=list.map((u,k)=>{
+      const title=(o.imgTitles&&o.imgTitles[u])||('画像 '+(k+1));
+      const order=!RO&&list.length>1?'<div class="img-row-actions"><button type="button" class="sec" data-act="imove" data-t="'+t+'" data-j="'+k+'" data-delta="-1" '+(k===0?'disabled':'')+' aria-label="画像を上へ">↑</button><button type="button" class="sec" data-act="imove" data-t="'+t+'" data-j="'+k+'" data-delta="1" '+(k===list.length-1?'disabled':'')+' aria-label="画像を下へ">↓</button></div>':'';
+      return '<div class="char-image-row" data-imgrow="1" data-t="'+t+'" data-iid="'+u+'">'+(RO?'':'<span class="img-drag-handle" draggable="true" title="ドラッグして並べ替え" aria-label="ドラッグして並べ替え">⠿</span>')+'<img src="'+(IMG[u]||BLANK)+'" data-iid="'+u+'" alt="イメージ画像"><input class="img-title-input" type="text" data-imgtitle="'+u+'" data-t="'+t+'" value="'+esc(title)+'" placeholder="画像タイトル" aria-label="画像タイトル" '+(RO?'readonly':'')+'>'+order+(RO?'':'<button type="button" class="sec img-delete-button" data-act="imdel" data-t="'+t+'" data-j="'+k+'" aria-label="画像を削除">×</button>')+'</div>'
+    }).join('');
+    return '<div class="character-images">'+viewbar+'<div class="char-image-list">'+rows+'</div>'+add+'</div>'
+  }
+  const thumbs=list.map((u,k)=>{
+    const move=!RO&&list.length>1?'<div class="im-order"><button data-act="imove" data-t="'+t+'" data-j="'+k+'" data-delta="-1" '+(k===0?'disabled':'')+' aria-label="画像を上へ">↑</button><button data-act="imove" data-t="'+t+'" data-j="'+k+'" data-delta="1" '+(k===list.length-1?'disabled':'')+' aria-label="画像を下へ">↓</button></div>':'';
     return '<span class="im"><img src="'+(IMG[u]||BLANK)+'" data-iid="'+u+'" alt="イメージ画像">'+move+(RO?'':'<button data-act="imdel" data-t="'+t+'" data-j="'+k+'" aria-label="画像を削除">×</button>')+'</span>'
-  }).join('')+(RO?'':'<label class="addimg">＋ 画像<input type="file" accept="image/*" multiple data-t="'+t+'" aria-label="画像を追加"></label>')+'</div>'
+  }).join('');
+  return '<div class="character-images">'+viewbar+'<div class="imgs">'+thumbs+add+'</div></div>'
 };
 const VIEWS={
   ov:()=>`<p class="hint">書き始める前に、作品の軸を短い言葉で決めておく欄です。</p>`+
@@ -1100,6 +1112,7 @@ function render(){
 document.addEventListener('input',e=>{
   const t=e.target,d=t.dataset;
   if(d.w||t.id==='shsel'||t.id==='cgnew'||d.ws!==undefined||d.nk!==undefined||d.cp!==undefined||(t.id&&t.id.indexOf('fs')===0)||d.exo!==undefined)return;
+  if(d.imgtitle!==undefined){const owner=tgt(d.t);if(owner){owner.imgTitles=owner.imgTitles||{};if(t.value.trim())owner.imgTitles[d.imgtitle]=t.value;else delete owner.imgTitles[d.imgtitle];save()}return}
   if(d.cf!==undefined){const q=t.value.trim();t.closest('.menu').querySelectorAll('.mi').forEach(el=>{el.hidden=!!q&&!el.textContent.includes(q)});return}
   if(d.ft!==undefined){const f=(S.fs||[]).find(x=>x.id===d.ft);if(f){f.title=t.value;save();const sl=document.querySelector('.side .list');if(sl&&tab==='fs')sl.innerHTML=fsList()}return}
   if(d.fn!==undefined){const f=(S.fs||[]).find(x=>x.id===d.fn);if(f){f.note=t.value;save()}return}
@@ -1123,6 +1136,11 @@ document.addEventListener('input',e=>{
   else if(d.a){S[d.a][d.i][d.k]=(d.k==='lv'||d.k==='part')?+t.value:t.value;if(d.a==='chars'){syncShared(S.chars[+d.i],d.k,t.value);if(d.k==='name'||d.k==='grp')refreshList()}if(d.a==='scenes'&&d.k==='lv')relink(+d.i);if(d.a==='scenes'&&(d.k==='title'||d.k==='event'||d.k==='place'))refreshSceneNav();if(d.k==='emv'){const y=window.scrollY;render();window.scrollTo(0,y)}else if(d.k==='lv'||d.k==='pid'||d.k==='part')render();}
   save();
 });
+let draggedCharacterImage=null;
+document.addEventListener('dragstart',e=>{const handle=e.target.closest('.img-drag-handle[draggable="true"]');if(!handle)return;const row=handle.closest('.char-image-row');if(!row)return;draggedCharacterImage={t:row.dataset.t,id:row.dataset.iid};e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',row.dataset.iid);row.classList.add('dragging')});
+document.addEventListener('dragover',e=>{if(e.target.closest('.char-image-row')&&draggedCharacterImage)e.preventDefault()});
+document.addEventListener('drop',e=>{const row=e.target.closest('.char-image-row');if(!row||!draggedCharacterImage||row.dataset.t!==draggedCharacterImage.t)return;e.preventDefault();const owner=tgt(row.dataset.t),from=owner.imgs.indexOf(draggedCharacterImage.id),target=owner.imgs.indexOf(row.dataset.iid);if(from<0||target<0||from===target){draggedCharacterImage=null;return}const moved=owner.imgs.splice(from,1)[0],insertAt=target+(e.clientY>row.getBoundingClientRect().top+row.getBoundingClientRect().height/2?1:0)-(from<target?1:0);owner.imgs.splice(Math.max(0,insertAt),0,moved);savesc(row.dataset.t);draggedCharacterImage=null;render()});
+document.addEventListener('dragend',()=>{draggedCharacterImage=null;document.querySelectorAll('.char-image-row.dragging').forEach(row=>row.classList.remove('dragging'))});
 document.addEventListener('click',async e=>{document.querySelectorAll('details.msel[open]').forEach(dt=>{if(!dt.contains(e.target))dt.open=false});const y0=window.scrollY;
   const im=e.target.closest('.im img');if(im){im.classList.toggle('big');return}
   const gp=e.target.closest('.gp');if(gp){tab='scenes';SEL.scene=gp.dataset.id;render();return}
@@ -1203,8 +1221,9 @@ document.addEventListener('click',async e=>{document.querySelectorAll('details.m
   if(act==='spull'){if(!arm(b,'サーバーから読み込む','この端末の内容が置き換わります。もう一度押す'))return;pull(true);return}
   if(act==='spush'){if(!arm(b,'この端末で上書き','サーバーの内容が置き換わります。もう一度押す'))return;push(WL.cur,true);return}
   if(act==='xp'){X[k]=!X[k];render();return}
+  if(act==='imgview'){charImageView=b.dataset.mode==='list'?'list':'thumb';const y=window.scrollY;render();window.scrollTo(0,y);return}
   if(act==='imove'){if(b.dataset.t.indexOf('chars.')!==0)return;const owner=tgt(b.dataset.t),from=+b.dataset.j,to=from+(+b.dataset.delta);if(!owner||!Array.isArray(owner.imgs)||to<0||to>=owner.imgs.length)return;[owner.imgs[from],owner.imgs[to]]=[owner.imgs[to],owner.imgs[from]];savesc(b.dataset.t);render();return}
-  if(act==='imdel'){if(!arm(b,'×','削除？'))return;tgt(b.dataset.t).imgs.splice(+b.dataset.j,1);savesc(b.dataset.t);render();return}
+  if(act==='imdel'){if(!arm(b,'\xd7','\u524a\u9664\uff1f'))return;const owner=tgt(b.dataset.t),removed=owner.imgs.splice(+b.dataset.j,1)[0];if(owner.imgTitles)delete owner.imgTitles[removed];savesc(b.dataset.t);render();return}
   if(act==='xadd'){const c=S.chars[i];(c.extra=c.extra||[]).push({k:'',v:''});save();render();const el=document.querySelector('[data-x="'+i+'.'+(c.extra.length-1)+'"][data-xk="k"]');if(el)el.focus();return}
   if(act==='xdel'){if(!b.classList.contains('armed')){b.classList.add('armed');b.textContent='もう一度押して削除';setTimeout(()=>{b.classList.remove('armed');b.textContent='削除'},3000);return}S.chars[i].extra.splice(+b.dataset.j,1);save();render();return}
   if(act==='navgroup'){const group=NAV_GROUPS.find(item=>item.id===k);if(group){tab=NAV_LAST[group.id]||group.tabs[0][0];render()}return}
