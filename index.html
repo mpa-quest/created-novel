@@ -37,11 +37,12 @@ const defaultWL=()=>({cur:'main',list:[{id:'main',name:''}],series:[]});
 let WL=defaultWL();
 const persist=()=>{kvSet('S:'+WL.cur,S).then(()=>warn(false)).catch(()=>warn(true))};
 const persistWL=()=>{kvSet('WL',WL).catch(()=>warn(true))};
-const SK='sousaku-sync-v1',ST={cfg:null,srv:{},remote:{},local:{},dirty:{},up:{},nk:false,del:[]};
+const SK='sousaku-sync-v1',ST={cfg:null,srv:{},remote:{},local:{},docs:{},dirty:{},up:{},nk:false,del:[]};
 try{Object.assign(ST,JSON.parse(localStorage.getItem(SK)||'{}'))}catch(e){}
 if(typeof ST.srv!=='object'||ST.srv===null)ST.srv={main:ST.srv||0};
 if(typeof ST.remote!=='object'||ST.remote===null)ST.remote={};
 if(typeof ST.local!=='object'||ST.local===null)ST.local={};
+if(typeof ST.docs!=='object'||ST.docs===null)ST.docs={};
 if(typeof ST.dirty!=='object'||ST.dirty===null)ST.dirty={main:!!ST.dirty};
 const stSave=()=>{try{localStorage.setItem(SK,JSON.stringify(ST))}catch(e){}};
 const stampLocal=id=>{if(!id)return;ST.local[id]=Date.now();stSave();refreshSaveDates()};
@@ -56,7 +57,7 @@ const call=async o=>{const r=await fetch(ST.cfg.url,{method:'POST',headers:{'Con
 const getData=async id=>id==='index'?{list:WL.list,series:WL.series}:id===WL.cur?S:id.startsWith('sr')?(id===curSid()?SRD:await kvGet('SR:'+id)):await kvGet('S:'+id);
 const wname=id=>{const w=WL.list.find(x=>x.id===id);return (w&&w.name)||'（無題）'};
 const conflictMsg=id=>'競合：'+(id==='index'?'作品一覧':'「'+wname(id)+'」')+'は別の端末でも更新されています。「保存」タブで選んでください';
-const push=async(id,force)=>{id=id||WL.cur;if(!ST.cfg)return;setStat('同期中…');try{const data=await getData(id);if(!data)return;if(id!=='index'&&!(await uploadImgs(data))){setStat('画像の送信に失敗しました（あとで再試行します）');return}const r=await call({id,op:'put',data,base:force?-1:(ST.srv[id]||0)});if(r.ok){ST.srv[id]=r.updated;ST.remote[id]=r.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}else if(r.error==='conflict'){
+const push=async(id,force)=>{id=id||WL.cur;if(!ST.cfg)return;setStat('同期中…');try{const data=await getData(id);if(!data)return;if(id!=='index'&&!(await uploadImgs(data))){setStat('画像の送信に失敗しました（あとで再試行します）');return}const r=await call({id,op:'put',data,base:force?-1:(ST.srv[id]||0)});if(r.ok){ST.srv[id]=r.updated;ST.remote[id]=r.updated;if(r.docUrl)ST.docs[id]=r.docUrl;ST.dirty[id]=false;stSave();refreshSaveDates();setStat(r.docError?'同期済み（自動更新ドキュメントの更新に失敗）':'同期済み')}else if(r.error==='conflict'){
   const latest=await call({id,op:'get'}),localData=await getData(id);
   if(latest.ok&&latest.data&&JSON.stringify(localData)===JSON.stringify(latest.data)){ST.srv[id]=latest.updated;ST.remote[id]=latest.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
   else setStat(conflictMsg(id))
@@ -71,8 +72,8 @@ const applyDoc=async(id,data)=>{
   else await kvSet('S:'+id,Object.assign(blank(),data))};
 const pullDoc=async(id,force)=>{if(!ST.cfg)return;setStat('同期中…');try{
   if(!force){const s=await call({id,op:'stat'});if(!s.ok){setStat('同期エラー：'+s.error);return}
-    if(s.updated){ST.remote[id]=s.updated;stSave();refreshSaveDates()}if(s.updated&&s.updated===(ST.srv[id]||0)){if(ST.dirty[id])await push(id);else setStat('同期済み');return}}
-  const r=await call({id,op:'get'});if(!r.ok){setStat('同期エラー：'+r.error);return}
+    if(s.updated){ST.remote[id]=s.updated;if(s.docUrl)ST.docs[id]=s.docUrl;stSave();refreshSaveDates()}if(s.updated&&s.updated===(ST.srv[id]||0)){if(ST.dirty[id])await push(id);else setStat('同期済み');return}}
+  const r=await call({id,op:'get'});if(!r.ok){setStat('同期エラー：'+r.error);return}if(r.docUrl){ST.docs[id]=r.docUrl;stSave();refreshAutoDocLink()}
   if(!r.data){await push(id,true);return}
   const dirty=ST.dirty[id]||((ST.srv[id]||0)===0&&await localHas(id));
   if(force||(!dirty&&r.updated>(ST.srv[id]||0))){await applyDoc(id,r.data);ST.srv[id]=r.updated;ST.remote[id]=r.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
@@ -900,9 +901,11 @@ function memoOnKeydown(event) {
 // キーボードの操作を受け取る準備です（アプリを開いたときに、1回だけ行います）
 document.addEventListener("keydown", memoOnKeydown);
 /* ===== メモ機能（ここまで） ===== */
+const autoDocLinkHtml=()=>ST.docs[WL.cur]?'<a href="'+esc(ST.docs[WL.cur])+'" target="_blank" rel="noopener">自動更新ドキュメントを開く</a>':'作品を同期すると、参照用ドキュメントが自動作成されます。';
+const refreshAutoDocLink=()=>{const e=document.getElementById('auto-doc-link');if(e)e.innerHTML=autoDocLinkHtml()};
 const updateDateText=value=>Number(value)>0?new Date(Number(value)).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'未記録';
-const refreshSaveDates=()=>{const id=WL.cur,local=ST.local[id],remote=ST.remote[id]||ST.srv[id],le=document.getElementById('local-updated'),se=document.getElementById('server-updated');if(le)le.textContent=updateDateText(local);if(se)se.textContent=ST.cfg?updateDateText(remote):'同期未設定'};
-const syncPanel=()=>{const c=ST.cfg||{};return `<section class="card"><div class="bar"><b>Googleドライブ同期</b></div><label class="f"><span>ウェブアプリのURL（末尾が /exec）</span><input id="su" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label><label class="f"><span>合言葉（GASのスクリプトプロパティ TOKEN と同じもの）</span><input id="st" type="password" value="${esc(c.token)}" autocomplete="off"></label><p><button class="pri" data-act="scfg">保存して同期</button></p><p><button class="sec" data-act="spull">サーバーから読み込む</button> <button class="sec" data-act="spush">この端末で上書き</button></p><p class="hint" id="sync2">${esc(SS)}</p><div class="update-times"><div><span>端末（この作品）</span><time id="local-updated">${updateDateText(ST.local[WL.cur]||0)}</time></div><div><span>サーバー（Google Drive）</span><time id="server-updated">${ST.cfg?updateDateText(ST.remote[WL.cur]||ST.srv[WL.cur]):"同期未設定"}</time></div></div><p class="hint">端末側の更新日時は、この機能の追加後に保存した日時から記録します。</p></section>`};
+const refreshSaveDates=()=>{const id=WL.cur,local=ST.local[id],remote=ST.remote[id]||ST.srv[id],le=document.getElementById('local-updated'),se=document.getElementById('server-updated');if(le)le.textContent=updateDateText(local);if(se)se.textContent=ST.cfg?updateDateText(remote):'同期未設定';refreshAutoDocLink()};
+const syncPanel=()=>{const c=ST.cfg||{};return `<section class="card"><div class="bar"><b>Googleドライブ同期</b></div><label class="f"><span>ウェブアプリのURL（末尾が /exec）</span><input id="su" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label><label class="f"><span>合言葉（GASのスクリプトプロパティ TOKEN と同じもの）</span><input id="st" type="password" value="${esc(c.token)}" autocomplete="off"></label><p><button class="pri" data-act="scfg">保存して同期</button></p><p><button class="sec" data-act="spull">サーバーから読み込む</button> <button class="sec" data-act="spush">この端末で上書き</button></p><p class="hint" id="sync2">${esc(SS)}</p><p id="auto-doc-link">${autoDocLinkHtml()}</p><div class="update-times"><div><span>端末（この作品）</span><time id="local-updated">${updateDateText(ST.local[WL.cur]||0)}</time></div><div><span>サーバー（Google Drive）</span><time id="server-updated">${ST.cfg?updateDateText(ST.remote[WL.cur]||ST.srv[WL.cur]):"同期未設定"}</time></div></div><p class="hint">端末側の更新日時は、この機能の追加後に保存した日時から記録します。</p></section>`};
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,9);
 const roBox=(l,v)=>`<div class="f"><span>${l}</span><div class="ro${v?'':' mut'}">${v?esc(v):'（未入力）'}</div></div>`;
