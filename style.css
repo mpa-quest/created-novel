@@ -1733,6 +1733,10 @@ details.aimsd > summary {
   border-left: 3px solid var(--accent);
 }
 
+#main.relation-scroll-room {
+  padding-bottom: max(0px, calc(100vh - 88px - env(safe-area-inset-top, 0px)));
+}
+
 .relation-list,
 .relation-checks {
   display: grid;
@@ -1813,6 +1817,30 @@ details.aimsd > summary {
 
 .relation-detail {
   margin-top: 12px;
+  scroll-margin-top: calc(88px + env(safe-area-inset-top, 0px));
+}
+
+.relation-fold {
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.relation-fold > summary {
+  padding: 10px 12px;
+  color: var(--accent);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.relation-fold[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+
+.relation-fold > .relation-checks,
+.relation-fold > button {
+  margin: 10px;
 }
 
 .relation-private,
