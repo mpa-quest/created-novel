@@ -71,6 +71,8 @@ function displaySync() {
 
 /** 複数の作品を処理するときは、先に起きた競合やエラーも最後まで残します。 */
 function setStat(message) {
+  // 実際に進捗を表示するまで、経過秒数の更新を始めません。
+  if (started && !clockTimer) clockTimer = setInterval(displaySync, 1000);
   status = message;
   if (started && /競合|失敗|エラー|オフライン/.test(message)) failure ||= message;
   displaySync();
@@ -84,17 +86,21 @@ function enqueueSync(key, task) {
     if (!ST.cfg) return;
     started = Date.now();
     failure = "";
-    setStat("同期の準備中");
-    clockTimer = setInterval(displaySync, 1000);
+    // 順番待ちの間に送信が済んだ場合は、前回の結果をそのまま残します。
+    let performed = true;
     try {
-      await task();
+      performed = (await task()) !== false;
     } catch (error) {
       setStat("同期に失敗しました");
     } finally {
       clearInterval(clockTimer);
-      const seconds = ((Date.now() - started) / 1000).toFixed(1);
+      clockTimer = null;
+      const elapsed = Date.now() - started;
+      const duration = elapsed < 100 ? "0.1秒未満" : (elapsed / 1000).toFixed(1) + "秒";
       started = 0;
-      setStat(failure || (Object.values(ST.dirty).some(Boolean) ? "未送信の変更があります" : "同期済み（" + seconds + "秒）"));
+      if (performed || failure) {
+        setStat(failure || (Object.values(ST.dirty).some(Boolean) ? "未送信の変更があります" : "同期済み（" + duration + "）"));
+      }
     }
   }).finally(() => queued.delete(key));
   queued.set(key, job);
@@ -180,11 +186,19 @@ const push = async (id, force) => {
 
 /** 編集中にタイマーが再度発火しても、最後の変更まで送信します。 */
 const syncDirty = () => enqueueSync(Symbol(), async () => {
-  await flushDel();
-  const ids = ["index", ...WL.list.map(w => w.id), ...WL.series.map(s => s.id)];
-  for (const id of ids) {
-    if (ST.dirty[id]) await push(id);
+  const deleting = Boolean(ST.del?.length);
+  if (deleting) {
+    setStat("削除したデータを同期中");
+    await flushDel();
   }
+  const ids = ["index", ...WL.list.map(w => w.id), ...WL.series.map(s => s.id)];
+  let performed = deleting;
+  for (const id of ids) {
+    if (!ST.dirty[id]) continue;
+    performed = true;
+    await push(id);
+  }
+  return performed;
 });
 const localHas=async id=>{if(id==='index')return JSON.stringify([WL.list,WL.series])!==JSON.stringify([defaultWL().list,[]]);if(id.startsWith('sr')){if(id===curSid())return JSON.stringify(SRD)!==JSON.stringify(normSR(null));try{return !!(await kvGet('SR:'+id))}catch(e){return false}}if(id===WL.cur)return JSON.stringify(S)!==JSON.stringify(blank());try{return !!(await kvGet('S:'+id))}catch(e){return false}};
 const loadCur=async()=>{let d=null;try{d=await kvGet('S:'+WL.cur)}catch(e){}S=d?Object.assign(blank(),d):blank();SEL.chars=0;SEL.cg=-1;SEL.r={sc:'w',gi:0,ii:-1};migrate();await loadSR();applyShared();await migImgs();await loadImgs()};
@@ -239,7 +253,18 @@ const pull = force => enqueueSync(force ? Symbol() : "pull", async () => {
   await pullDoc(WL.cur, force);
   await fetchMissing();
 });
-const flushCur=async()=>{try{await kvSet('S:'+WL.cur,S)}catch(e){}if(ST.cfg&&ST.dirty[WL.cur])await push(WL.cur);const sd=curSid();if(ST.cfg&&sd&&ST.dirty[sd])await push(sd)};
+
+
+/** 作品切り替え前に端末へ保存し、サーバーへの送信があったかを返します。 */
+const flushCur = async () => {
+  try { await kvSet("S:" + WL.cur, S); } catch (error) {}
+  if (!ST.cfg) return false;
+  const ids = [WL.cur, curSid()].filter(id => id && ST.dirty[id]);
+  for (const id of ids) await push(id);
+  return ids.length > 0;
+};
+
+
 const switchTo=async id=>{if(id===WL.cur)return;if(ST.cfg)await enqueueSync(Symbol(),flushCur);else await flushCur();WL.cur=id;persistWL();await loadCur();tab='ov';render();const sd=curSid();await enqueueSync(Symbol(),async()=>{if(sd)await pullDoc(sd);await pullDoc(id);await fetchMissing()})};
 const newWork=async()=>{if(ST.cfg)await enqueueSync(Symbol(),flushCur);else await flushCur();const sd=curSid(),id='w'+Math.random().toString(36).slice(2,8)+Date.now().toString(36);WL.list.push(sd?{id,name:'',sid:sd}:{id,name:''});WL.cur=id;S=blank();SEL.chars=0;SEL.cg=-1;SEL.r={sc:'w',gi:0,ii:-1};await loadSR();persistWL();persist();touch('index');touch(id);tab='ov';render()};
 const delWork=async()=>{if(WL.list.length<2)return;const id=WL.cur,ids=refIds(S);WL.list=WL.list.filter(w=>w.id!==id);WL.cur=WL.list[0].id;try{await kvDel('S:'+id)}catch(e){}delete ST.dirty[id];delete ST.srv[id];queueDel(id);persistWL();touch('index');await loadCur();await dropLocalImgs(ids);tab='ov';render();flushDel()};
