@@ -53,6 +53,8 @@ const edits = new Map();
 const pendingDocs = new Map();
 let updatingDocs = false;
 let docWarning = "";
+let syncTimes = new Map();
+let syncDetails = "";
 let status = "";
 let started = 0;
 let clockTimer;
@@ -66,6 +68,8 @@ function displaySync() {
   const elapsed = started ? "（" + Math.floor((Date.now() - started) / 1000) + "秒）" : "";
   const docs = pendingDocs.size ? "・参照用文書を更新中" : docWarning;
   showStatus(status + elapsed + docs);
+  const details = document.getElementById("sync-details");
+  if (details) details.textContent = syncDetails;
 }
 
 
@@ -85,6 +89,7 @@ function enqueueSync(key, task) {
   const job = syncQueue.then(async () => {
     if (!ST.cfg) return;
     started = Date.now();
+    syncTimes = new Map();
     failure = "";
     // 順番待ちの間に送信が済んだ場合は、前回の結果をそのまま残します。
     let performed = true;
@@ -99,6 +104,9 @@ function enqueueSync(key, task) {
       const duration = elapsed < 100 ? "0.1秒未満" : (elapsed / 1000).toFixed(1) + "秒";
       started = 0;
       if (performed || failure) {
+        syncDetails = Array.from(syncTimes, ([label, ms]) =>
+          label + " " + (ms < 100 ? "0.1秒未満" : (ms / 1000).toFixed(1) + "秒")
+        ).join("、");
         setStat(failure || (Object.values(ST.dirty).some(Boolean) ? "未送信の変更があります" : "同期済み（" + duration + "）"));
       }
     }
@@ -120,15 +128,31 @@ async function updateDocs(id, result) {
     const [key, version] = pendingDocs.entries().next().value;
     displaySync();
     try {
-      const doc = await call({ op: "mirror", id: key });
-      if (!doc.ok) throw new Error("文書更新失敗");
+      const config = ST.cfg;
+      let doc = await call({ op: "mirror", id: key });
+      // 別の更新が先に進んでいる場合のみ、間隔を空けて最大2回再試行します。
+      for (const delay of [4000, 12000]) {
+        if (doc.error !== "busy") break;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        if (ST.cfg !== config) throw new Error("同期設定が変更されました");
+        doc = await call({ op: "mirror", id: key });
+      }
+      const reasons = {
+        busy: "別の文書を更新中です。次回の同期で再試行します",
+        missing: "ドライブ上に作品が見つかりません",
+        unauthorized: "同期の合言葉を確認してください"
+      };
+      if (!doc.ok) throw new Error(reasons[doc.error] || doc.detail || "サーバーで文書を更新できませんでした");
+      if (doc.updated === pendingDocs.get(key)) pendingDocs.delete(key);
       if (doc.docUrl) {
         ST.docs[key] = doc.docUrl;
         stSave();
         refreshAutoDocLink();
       }
     } catch (error) {
-      docWarning = "・参照用文書の更新に失敗しました";
+      const reason = error instanceof SyntaxError ? "サーバーの応答を読み取れませんでした"
+        : error instanceof TypeError ? "通信または応答の処理に失敗しました" : error.message;
+      docWarning = "・参照用文書の更新に失敗しました（" + reason + "）";
     }
     if (pendingDocs.get(key) === version) pendingDocs.delete(key);
   }
@@ -148,7 +172,28 @@ let pst=null;
 const flushPersist=()=>{if(pst){clearTimeout(pst);pst=null;persist()}};
 const save=()=>{stampLocal(WL.cur);if(!pst)pst=setTimeout(()=>{pst=null;persist()},400);touch(WL.cur);return true};
 const saveWL=()=>{persistWL();touch('index')};
-const call=async o=>{const r=await fetch(ST.cfg.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({token:ST.cfg.token,id:'main'},o))});return r.json()};
+
+
+/** 参照用文書の並行処理を除き、同期に使った通信時間を種類別に集計します。 */
+const call = async o => {
+  const labels = { stat: "更新確認・受信", get: "受信", put: "保存", images: "画像受信", imgget: "画像受信", imgput: "画像送信", del: "削除", gc: "画像整理" };
+  const label = labels[o.op];
+  const times = syncTimes;
+  const begin = performance.now();
+  try {
+    const response = await fetch(ST.cfg.url, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ token: ST.cfg.token, id: "main", ...o })
+    });
+    if (!response.ok) throw new Error("サーバーの応答エラー（HTTP " + response.status + "）");
+    return await response.json();
+  } finally {
+    if (label && started) times.set(label, (times.get(label) || 0) + performance.now() - begin);
+  }
+};
+
+
 const getData=async id=>id==='index'?{list:WL.list,series:WL.series}:id===WL.cur?S:id.startsWith('sr')?(id===curSid()?SRD:await kvGet('SR:'+id)):await kvGet('S:'+id);
 const wname=id=>{const w=WL.list.find(x=>x.id===id);return (w&&w.name)||'（無題）'};
 const conflictMsg=id=>'競合：'+(id==='index'?'作品一覧':'「'+wname(id)+'」')+'は別の端末でも更新されています。「保存」タブで選んでください';
@@ -293,17 +338,31 @@ const fetchMissing=async()=>{
   fm = true;
   try {
     const ids = allIds().filter(id => !IMG[id]);
-    for (const [index, id] of ids.entries()) {
-      setStat("画像を受信中 " + (index + 1) + "/" + ids.length + "枚");
-      const r = await call({ op: "imgget", iid: id });
-      if (!r.ok || !r.data) {
-        setStat("画像の受信に失敗しました");
-        continue;
+    let batch = true;
+    let index = 0;
+    while (index < ids.length) {
+      setStat("画像を受信中（完了 " + index + "/" + ids.length + "枚）");
+      const group = ids.slice(index, index + 6);
+      let images;
+      if (batch && group.length > 1) {
+        const result = await call({ op: "images", ids: group });
+        if (result.error === "unknown op") batch = false;
+        else if (result.ok && result.images?.length) images = result.images;
+        else throw new Error("画像をまとめて取得できませんでした");
       }
-      IMG[id] = r.data;
-      ST.up[id] = 1;
-      kvSet("I:" + id, r.data).catch(() => {});
-      setImg(id);
+      // 旧サーバーと残り1枚の場合は、従来の方法で取得します。
+      if (!images) images = [(await call({ op: "imgget", iid: ids[index] })).data];
+      for (const data of images) {
+        const id = ids[index++];
+        if (!data) {
+          setStat("画像の受信に失敗しました");
+          continue;
+        }
+        IMG[id] = data;
+        ST.up[id] = 1;
+        kvSet("I:" + id, data).catch(() => {});
+        setImg(id);
+      }
     }
   } catch (error) {
     setStat("画像の受信に失敗しました");
@@ -1159,7 +1218,7 @@ const autoDocLinkHtml=()=>ST.docs[WL.cur]?'<a href="'+esc(ST.docs[WL.cur])+'" ta
 const refreshAutoDocLink=()=>{const e=document.getElementById('auto-doc-link');if(e)e.innerHTML=autoDocLinkHtml()};
 const updateDateText=value=>Number(value)>0?new Date(Number(value)).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'未記録';
 const refreshSaveDates=()=>{const id=WL.cur,local=ST.local[id],remote=ST.remote[id]||ST.srv[id],le=document.getElementById('local-updated'),se=document.getElementById('server-updated');if(le)le.textContent=updateDateText(local);if(se)se.textContent=ST.cfg?updateDateText(remote):'同期未設定';refreshAutoDocLink()};
-const syncPanel=()=>{const c=ST.cfg||{};return `<section class="card"><div class="bar"><b>Googleドライブ同期</b></div><label class="f"><span>ウェブアプリのURL（末尾が /exec）</span><input id="su" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label><label class="f"><span>合言葉（GASのスクリプトプロパティ TOKEN と同じもの）</span><input id="st" type="password" value="${esc(c.token)}" autocomplete="off"></label><p><button class="pri" data-act="scfg">保存して同期</button></p><p><button class="sec" data-act="spull">サーバーから読み込む</button> <button class="sec" data-act="spush">この端末で上書き</button></p><p class="hint" id="sync2">${esc(SS)}</p><p id="auto-doc-link">${autoDocLinkHtml()}</p><div class="update-times"><div><span>端末（この作品）</span><time id="local-updated">${updateDateText(ST.local[WL.cur]||0)}</time></div><div><span>サーバー（Google Drive）</span><time id="server-updated">${ST.cfg?updateDateText(ST.remote[WL.cur]||ST.srv[WL.cur]):"同期未設定"}</time></div></div><p class="hint">端末側の更新日時は、この機能の追加後に保存した日時から記録します。</p></section>`};
+const syncPanel=()=>{const c=ST.cfg||{};return `<section class="card"><div class="bar"><b>Googleドライブ同期</b></div><label class="f"><span>ウェブアプリのURL（末尾が /exec）</span><input id="su" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label><label class="f"><span>合言葉（GASのスクリプトプロパティ TOKEN と同じもの）</span><input id="st" type="password" value="${esc(c.token)}" autocomplete="off"></label><p><button class="pri" data-act="scfg">保存して同期</button></p><p><button class="sec" data-act="spull">サーバーから読み込む</button> <button class="sec" data-act="spush">この端末で上書き</button></p><p class="hint" id="sync2">${esc(SS)}</p><p class="hint" id="sync-details">${esc(syncDetails)}</p><p id="auto-doc-link">${autoDocLinkHtml()}</p><div class="update-times"><div><span>端末（この作品）</span><time id="local-updated">${updateDateText(ST.local[WL.cur]||0)}</time></div><div><span>サーバー（Google Drive）</span><time id="server-updated">${ST.cfg?updateDateText(ST.remote[WL.cur]||ST.srv[WL.cur]):"同期未設定"}</time></div></div><p class="hint">端末側の更新日時は、この機能の追加後に保存した日時から記録します。</p></section>`};
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,9);
 const roBox=(l,v)=>`<div class="f"><span>${l}</span><div class="ro${v?'':' mut'}">${v?esc(v):'（未入力）'}</div></div>`;
