@@ -51,8 +51,9 @@ const showStatus=t=>{SS=t;['sync','sync2'].forEach(i=>{const e=document.getEleme
 
 const edits = new Map();
 const pendingDocs = new Map();
-let updatingDocs = false;
-let docWarning = "";
+const docWaits = new Map();
+// 更新結果は作品ごとに管理し、別作品の警告を引き継がないようにします。
+const docWarnings = new Map();
 let syncTimes = new Map();
 let syncDetails = "";
 let status = "";
@@ -66,8 +67,11 @@ const queued = new Map();
 /** 同期開始からの秒数と、別に進む参照用文書の状態を表示します。 */
 function displaySync() {
   const elapsed = started ? "（" + Math.floor((Date.now() - started) / 1000) + "秒）" : "";
-  const docs = pendingDocs.size ? "・参照用文書を更新中" : docWarning;
+  const docs = docWaits.get(WL.cur)?.message ||
+    (pendingDocs.has(WL.cur) ? "・参照用文書を更新中" : docWarnings.get(WL.cur) || "");
   showStatus(status + elapsed + docs);
+  const retry = document.getElementById("retry-doc");
+  if (retry) retry.hidden = !ST.cfg || !docWarnings.has(WL.cur) || pendingDocs.has(WL.cur);
   const details = document.getElementById("sync-details");
   if (details) details.textContent = syncDetails;
 }
@@ -119,30 +123,48 @@ function enqueueSync(key, task) {
 
 /** 文書作成を待たずに同期を続けます。更新中に届いた新しい版も順次反映します。 */
 async function updateDocs(id, result) {
+  if (result.docPending === false && result.docUrl) {
+    cancelDocWait(id);
+    docWarnings.delete(id);
+    displaySync();
+  }
   if (!result.docPending) return;
+  const active = pendingDocs.has(id);
   pendingDocs.set(id, result.updated);
-  if (updatingDocs) return;
-  updatingDocs = true;
-  docWarning = "";
-  while (pendingDocs.size) {
-    const [key, version] = pendingDocs.entries().next().value;
+  if (active) return;
+  const key = id;
+  const config = ST.cfg;
+  let attempts = 0;
+  while (pendingDocs.has(key)) {
+    const version = pendingDocs.get(key);
     displaySync();
     try {
-      const config = ST.cfg;
-      let doc = await call({ op: "mirror", id: key });
-      // 別の更新が先に進んでいる場合のみ、間隔を空けて最大2回再試行します。
-      for (const delay of [4000, 12000]) {
-        if (doc.error !== "busy") break;
-        await new Promise(resolve => setTimeout(resolve, delay));
-        if (ST.cfg !== config) throw new Error("同期設定が変更されました");
-        doc = await call({ op: "mirror", id: key });
+      const doc = await call({ op: "mirror", id: key });
+      if (ST.cfg !== config) break;
+      if (doc.error === "busy") {
+        // ほかの端末が更新中でも、作品の保存と別作品の文書更新は続けます。
+        if (attempts >= 11) {
+          docWarnings.set(key, "・参照用文書は更新待ちです。保存タブから再試行できます");
+          break;
+        }
+        const seconds = Math.min(60, 5 * 2 ** attempts++);
+        const cancelled = await new Promise(resolve => {
+          const message = "・参照用文書は更新待ちです（自動で再確認します）";
+          docWaits.set(key, { message, resolve, timer: setTimeout(resolve, seconds * 1000) });
+          displaySync();
+        });
+        if (cancelled) return;
+        docWaits.delete(key);
+        if (ST.cfg !== config) break;
+        continue;
       }
       const reasons = {
-        busy: "別の文書を更新中です。次回の同期で再試行します",
+        "unknown op": "Apps Scriptのデプロイを最新版に更新してください",
         missing: "ドライブ上に作品が見つかりません",
         unauthorized: "同期の合言葉を確認してください"
       };
       if (!doc.ok) throw new Error(reasons[doc.error] || doc.detail || "サーバーで文書を更新できませんでした");
+      docWarnings.delete(key);
       if (doc.updated === pendingDocs.get(key)) pendingDocs.delete(key);
       if (doc.docUrl) {
         ST.docs[key] = doc.docUrl;
@@ -152,12 +174,23 @@ async function updateDocs(id, result) {
     } catch (error) {
       const reason = error instanceof SyntaxError ? "サーバーの応答を読み取れませんでした"
         : error instanceof TypeError ? "通信または応答の処理に失敗しました" : error.message;
-      docWarning = "・参照用文書の更新に失敗しました（" + reason + "）";
+      docWarnings.set(key, "・参照用文書の更新に失敗しました（" + reason + "）");
     }
     if (pendingDocs.get(key) === version) pendingDocs.delete(key);
   }
-  updatingDocs = false;
+  pendingDocs.delete(key);
   displaySync();
+}
+
+
+/** 同期で文書の完成が確認できたら、予約していた再確認を取り消します。 */
+function cancelDocWait(id) {
+  const wait = docWaits.get(id);
+  if (!wait) return;
+  clearTimeout(wait.timer);
+  docWaits.delete(id);
+  pendingDocs.delete(id);
+  wait.resolve(true);
 }
 
 
@@ -1218,7 +1251,7 @@ const autoDocLinkHtml=()=>ST.docs[WL.cur]?'<a href="'+esc(ST.docs[WL.cur])+'" ta
 const refreshAutoDocLink=()=>{const e=document.getElementById('auto-doc-link');if(e)e.innerHTML=autoDocLinkHtml()};
 const updateDateText=value=>Number(value)>0?new Date(Number(value)).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'未記録';
 const refreshSaveDates=()=>{const id=WL.cur,local=ST.local[id],remote=ST.remote[id]||ST.srv[id],le=document.getElementById('local-updated'),se=document.getElementById('server-updated');if(le)le.textContent=updateDateText(local);if(se)se.textContent=ST.cfg?updateDateText(remote):'同期未設定';refreshAutoDocLink()};
-const syncPanel=()=>{const c=ST.cfg||{};return `<section class="card"><div class="bar"><b>Googleドライブ同期</b></div><label class="f"><span>ウェブアプリのURL（末尾が /exec）</span><input id="su" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label><label class="f"><span>合言葉（GASのスクリプトプロパティ TOKEN と同じもの）</span><input id="st" type="password" value="${esc(c.token)}" autocomplete="off"></label><p><button class="pri" data-act="scfg">保存して同期</button></p><p><button class="sec" data-act="spull">サーバーから読み込む</button> <button class="sec" data-act="spush">この端末で上書き</button></p><p class="hint" id="sync2">${esc(SS)}</p><p class="hint" id="sync-details">${esc(syncDetails)}</p><p id="auto-doc-link">${autoDocLinkHtml()}</p><div class="update-times"><div><span>端末（この作品）</span><time id="local-updated">${updateDateText(ST.local[WL.cur]||0)}</time></div><div><span>サーバー（Google Drive）</span><time id="server-updated">${ST.cfg?updateDateText(ST.remote[WL.cur]||ST.srv[WL.cur]):"同期未設定"}</time></div></div><p class="hint">端末側の更新日時は、この機能の追加後に保存した日時から記録します。</p></section>`};
+const syncPanel=()=>{const c=ST.cfg||{};return `<section class="card"><div class="bar"><b>Googleドライブ同期</b></div><label class="f"><span>ウェブアプリのURL（末尾が /exec）</span><input id="su" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label><label class="f"><span>合言葉（GASのスクリプトプロパティ TOKEN と同じもの）</span><input id="st" type="password" value="${esc(c.token)}" autocomplete="off"></label><p><button class="pri" data-act="scfg">保存して同期</button></p><p><button class="sec" data-act="spull">サーバーから読み込む</button> <button class="sec" data-act="spush">この端末で上書き</button></p><p class="hint" id="sync2">${esc(SS)}</p><p class="hint" id="sync-details">${esc(syncDetails)}</p><button class="sec" id="retry-doc" data-act="retry-doc" ${ST.cfg && docWarnings.has(WL.cur) && !pendingDocs.has(WL.cur) ? "" : "hidden"}>参照用文書だけ再試行</button><p id="auto-doc-link">${autoDocLinkHtml()}</p><div class="update-times"><div><span>端末（この作品）</span><time id="local-updated">${updateDateText(ST.local[WL.cur]||0)}</time></div><div><span>サーバー（Google Drive）</span><time id="server-updated">${ST.cfg?updateDateText(ST.remote[WL.cur]||ST.srv[WL.cur]):"同期未設定"}</time></div></div><p class="hint">端末側の更新日時は、この機能の追加後に保存した日時から記録します。</p></section>`};
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,9);
 const roBox=(l,v)=>`<div class="f"><span>${l}</span><div class="ro${v?'':' mut'}">${v?esc(v):'（未入力）'}</div></div>`;
@@ -1419,6 +1452,7 @@ const VIEWS={
     <button class="pri" data-act="import">読み込む</button>`
 };
 function render(){
+  displaySync();
   const activeGroup=NAV_GROUPS.find(group=>group.tabs.some(([key])=>key===tab))||NAV_GROUPS[0];
   NAV_LAST[activeGroup.id]=tab;
   document.getElementById('tabs').innerHTML=`<div class="nav-main" role="tablist" aria-label="メニュー分類">${NAV_GROUPS.map(group=>`<button role="tab" data-act="navgroup" data-k="${group.id}" aria-selected="${group.id===activeGroup.id}" aria-controls="nav-subtabs">${group.label}</button>`).join('')}</div><div class="nav-sub" id="nav-subtabs" role="tablist" aria-label="${activeGroup.label}">${activeGroup.tabs.map(([key,label])=>`<button role="tab" data-act="tab" data-k="${key}" aria-selected="${key===tab}">${label}</button>`).join('')}</div>`;
@@ -1545,7 +1579,26 @@ document.addEventListener('click',async e=>{if(e.relationHandled)return;document
   if(act==='cgdel'){if(!arm(b,'区分を削除'))return;const g=+b.dataset.g,n=S.cg[g];S.chars.forEach(c=>{if((c.grp||'')===n)c.grp=''});S.cg.splice(g,1);SEL.cg=-1;save();render();return}
   if(act==='wnew'){newWork();return}
   if(act==='wdel'){if(!arm(b,'この作品を削除','この作品を、端末とGoogleドライブの両方から削除します（ドライブはゴミ箱に移ります）。もう一度押す'))return;delWork();return}
-  if(act==='scfg'){const u=document.getElementById('su').value.trim(),t=document.getElementById('st').value;ST.cfg=u&&t?{url:u,token:t}:null;stSave();setStat(ST.cfg?'接続中…':'同期は未設定です');pull();return}
+  if (act === "retry-doc") {
+    // サーバーに保存済みの作品を読み、参照用文書だけを再作成します。
+    if (ST.cfg && !pendingDocs.has(WL.cur)) {
+      updateDocs(WL.cur, { docPending: true, updated: ST.srv[WL.cur] });
+    }
+    return;
+  }
+  if (act === "scfg") {
+    const url = document.getElementById("su").value.trim();
+    const token = document.getElementById("st").value;
+    if (url !== ST.cfg?.url || token !== ST.cfg?.token) {
+      for (const id of docWaits.keys()) cancelDocWait(id);
+      docWarnings.clear();
+      ST.cfg = url && token ? { url, token } : null;
+    }
+    stSave();
+    setStat(ST.cfg ? "接続中…" : "同期は未設定です");
+    pull();
+    return;
+  }
   if(act==='spull'){if(!arm(b,'サーバーから読み込む','この端末の内容が置き換わります。もう一度押す'))return;pull(true);return}
   if(act==='spush'){if(!arm(b,'この端末で上書き','サーバーの内容が置き換わります。もう一度押す'))return;const target=WL.cur;enqueueSync(Symbol(),()=>push(target,true));return}
   if(act==='xp'){X[k]=!X[k];render();return}
