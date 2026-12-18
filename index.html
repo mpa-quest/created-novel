@@ -121,6 +121,56 @@ function enqueueSync(key, task) {
 }
 
 
+/**
+ * 文書の更新要求が途中で切れても、サーバーでは処理が続いていることがあります。
+ * 保存済みの版を照会し、完了が確認できたら同じ文書を再作成せずに終了します。
+ * @param {string} id 作品ID
+ * @param {Object} config 開始時の接続設定
+ * @returns {Promise<Object>} 更新結果、または確認できなかった理由
+ */
+async function requestReferenceDoc(id, config) {
+  let reason = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (ST.cfg !== config) throw new Error("同期設定が変更されました");
+    try {
+      const result = await call({ op: "mirror", id }, 75000);
+      if (typeof result?.ok !== "boolean") throw new Error("更新結果の形式が不正です");
+      return result;
+    } catch (error) {
+      reason = error.message;
+    }
+
+    for (const delay of [0, 5000, 15000]) {
+      if (ST.cfg !== config) throw new Error("同期設定が変更されました");
+      if (delay) {
+        const cancelled = await new Promise(resolve => {
+          const message = "・参照用文書の更新結果を再確認します";
+          docWaits.set(id, { message, resolve, timer: setTimeout(resolve, delay) });
+          displaySync();
+        });
+        if (cancelled) return { cancelled: true };
+        docWaits.delete(id);
+      }
+      if (ST.cfg !== config) throw new Error("同期設定が変更されました");
+      let check;
+      try {
+        // 更新確認だけを行い、受信した作品で編集中のデータを上書きしません。
+        check = await call({ op: "stat", id, known: pendingDocs.get(id) }, 15000);
+      } catch (error) {
+        if (delay === 15000) return { uncertain: true, detail: reason + "。再確認時も" + error.message };
+        continue;
+      }
+      if (!check?.ok) return check || { uncertain: true, detail: reason };
+      if (check.docPending === false && check.docUrl && check.updated >= pendingDocs.get(id)) {
+        return check;
+      }
+      if (check.docPending !== true) return { uncertain: true, detail: reason };
+    }
+  }
+  return { uncertain: true, detail: reason + "。サーバー上の文書は更新待ちです" };
+}
+
+
 /** 文書作成を待たずに同期を続けます。更新中に届いた新しい版も順次反映します。 */
 async function updateDocs(id, result) {
   if (result.docPending === false && result.docUrl) {
@@ -139,8 +189,14 @@ async function updateDocs(id, result) {
     const version = pendingDocs.get(key);
     displaySync();
     try {
-      const doc = await call({ op: "mirror", id: key });
+      const doc = await requestReferenceDoc(key, config);
+      if (doc.cancelled) return;
       if (ST.cfg !== config) break;
+      if (doc.uncertain) {
+        docWarnings.set(key, "・参照用文書の更新を確認できません（" + doc.detail + "）。保存タブから再試行できます");
+        if (pendingDocs.get(key) !== version) continue;
+        break;
+      }
       if (doc.error === "busy") {
         // ほかの端末が更新中でも、作品の保存と別作品の文書更新は続けます。
         if (attempts >= 11) {
@@ -165,16 +221,19 @@ async function updateDocs(id, result) {
       };
       if (!doc.ok) throw new Error(reasons[doc.error] || doc.detail || "サーバーで文書を更新できませんでした");
       docWarnings.delete(key);
-      if (doc.updated === pendingDocs.get(key)) pendingDocs.delete(key);
+      if (doc.updated >= pendingDocs.get(key)) pendingDocs.delete(key);
       if (doc.docUrl) {
         ST.docs[key] = doc.docUrl;
         stSave();
-        refreshAutoDocLink();
+        try {
+          refreshAutoDocLink();
+        } catch (error) {
+          docWarnings.set(key, "・参照用文書は更新済みですが、リンクを表示できませんでした");
+        }
       }
     } catch (error) {
-      const reason = error instanceof SyntaxError ? "サーバーの応答を読み取れませんでした"
-        : error instanceof TypeError ? "通信または応答の処理に失敗しました" : error.message;
-      docWarnings.set(key, "・参照用文書の更新に失敗しました（" + reason + "）");
+      if (ST.cfg !== config) break;
+      docWarnings.set(key, "・参照用文書の更新に失敗しました（" + error.message + "）");
     }
     if (pendingDocs.get(key) === version) pendingDocs.delete(key);
   }
@@ -208,21 +267,36 @@ const saveWL=()=>{persistWL();touch('index')};
 
 
 /** 参照用文書の並行処理を除き、同期に使った通信時間を種類別に集計します。 */
-const call = async o => {
+const call = async (o, timeout = 0) => {
   const labels = { stat: "更新確認・受信", get: "受信", put: "保存", images: "画像受信", imgget: "画像受信", imgput: "画像送信", del: "削除", gc: "画像整理" };
   const label = labels[o.op];
   const times = syncTimes;
   const begin = performance.now();
+  // 文書の更新と再確認だけに時間制限を設けます。通常の作品保存は中断しません。
+  const controller = timeout ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeout) : null;
+  let reading = false;
   try {
     const response = await fetch(ST.cfg.url, {
+      signal: controller?.signal,
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ token: ST.cfg.token, id: "main", ...o })
     });
     if (!response.ok) throw new Error("サーバーの応答エラー（HTTP " + response.status + "）");
+    reading = true;
     return await response.json();
+  } catch (error) {
+    if (!timeout) throw error;
+    if (controller.signal.aborted) throw new Error(timeout / 1000 + "秒以内に応答が完了しませんでした");
+    if (error instanceof SyntaxError) throw new Error("サーバーの応答がJSON形式ではありません");
+    if (error instanceof TypeError) {
+      throw new Error(reading ? "応答の受信が途中で切れました" : "サーバーから応答を取得できませんでした");
+    }
+    throw error;
   } finally {
-    if (label && started) times.set(label, (times.get(label) || 0) + performance.now() - begin);
+    if (!timeout && label && started) times.set(label, (times.get(label) || 0) + performance.now() - begin);
+    if (timer !== null) clearTimeout(timer);
   }
 };
 
