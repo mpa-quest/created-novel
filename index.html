@@ -1380,12 +1380,19 @@ const extras=(c,i)=>RO?(c.extra||[]).filter(x=>x.k||x.v).map(x=>roBox(esc(x.k)||
 const METHODS={kisho:{n:'起承転結',p:['起','承','転','結'],s:['状況設定','展開・障害','転換・山場','決着']},jo:{n:'序破急',p:['序','破','急'],s:['導入','展開','山場と結末']},san:{n:'三幕構成',p:['第1幕','第2幕','第3幕'],s:['設定','対立','解決']}};
 const CIRC='①②③④⑤⑥⑦⑧⑨⑩';
 const X={};
+// 箱書きの開閉は表示だけの状態として持ち、作品データや同期JSONには保存しません。
+const sceneTreeOpen={big:Object.create(null),mid:Object.create(null),unassigned:false};
+const isSceneBranchOpen=(kind,id)=>sceneTreeOpen[kind][id]===true;
 const lastPart=()=>{const p=S.scenes.filter(x=>lvOf(x)===1).pop();return p?p.part||0:0};
 const msel=()=>RO?`<p class="hint">構成法：${METHODS[S.method||'kisho'].n}</p>`:`<label class="f ms"><span>構成法</span><select data-m="1">${Object.keys(METHODS).map(k=>`<option value="${k}" ${k===(S.method||'kisho')?'selected':''}>${METHODS[k].n}</option>`).join('')}</select></label>`;
 const changeMethod=nm=>{const o=METHODS[S.method||'kisho'].p.length,n=METHODS[nm].p.length;S.scenes.forEach(s=>{if(lvOf(s)===1)s.part=Math.round((s.part||0)/(o-1)*(n-1))});S.method=nm;save();render()};
 const scenePartOf=s=>{let cur=s,steps=0;while(cur&&lvOf(cur)>1&&steps++<S.scenes.length){cur=S.scenes.find(x=>x.id===cur.pid)}return cur&&lvOf(cur)===1?bigPart(cur):null};
 const sceneName=s=>String(s.title||s.event||s.place||'').trim()||'（無題）';
-const sceneNavRow=(s,depth,LB)=>`<button class="li scene-li scene-depth-${depth}${s.id===SEL.scene?' on':''}" data-act="scenePick" data-id="${s.id}"><span class="scene-kind">${lvOf(s)===1?'大箱':lvOf(s)===2?'中箱':'小箱'}</span><span class="lt">${esc(LB[s.id]||'未分類')}｜${esc(sceneName(s))}</span></button>`;
+const sceneNavRow=(s,depth,LB,open=false)=>{
+  const level=lvOf(s),expandable=level<3,kind=level===1?'big':'mid';
+  const title=level===1?(LB[s.id]||'大箱').replace(/^大箱\s*/, '')+'　'+sceneName(s):sceneName(s);
+  return `<button type="button" class="li scene-li scene-depth-${depth}${s.id===SEL.scene?' on':''}" data-act="${expandable?'sceneToggle':'scenePick'}" data-id="${esc(s.id)}" ${expandable?`data-branch="${kind}" aria-expanded="${open}"`:''}><span class="scene-arrow${expandable?'':' scene-arrow-empty'}" aria-hidden="true">${expandable?(open?'▼':'▶'):''}</span><span class="lt">${esc(title)}</span></button>`;
+};
 function sceneNavListHTML(){
   const M=METHODS[S.method||'kisho'],D=treeD(),LB=labels(),filter=SEL.scenePart;
   const matches=s=>filter===''||String(scenePartOf(s))===filter;
@@ -1396,20 +1403,29 @@ function sceneNavListHTML(){
     if(!nodes.length&&RO)return;
     html+=`<div class="scene-group-title"><b>${esc(part)}</b><span>${esc(M.s[pi])}</span>${RO?'':`<button class="sec sm" data-act="addbig" data-part="${pi}">＋ 大箱</button>`}</div>`;
     nodes.forEach(n=>{
-      html+=sceneNavRow(n.s,0,LB);
-      n.mid.forEach(m=>{
-        html+=sceneNavRow(m.s,1,LB);
-        m.small.forEach(s=>{html+=sceneNavRow(s,2,LB)});
-        if(!RO)html+=`<button class="scene-add-child scene-depth-2" data-act="addchild" data-pid="${m.s.id}" data-lv="3">＋ 小箱</button>`;
-      });
-      n.direct.forEach(s=>{html+=sceneNavRow(s,1,LB)});
-      if(!RO)html+=`<button class="scene-add-child scene-depth-1" data-act="addchild" data-pid="${n.s.id}" data-lv="2">＋ 中箱</button>`;
+      const bigOpen=isSceneBranchOpen('big',n.s.id);
+      html+=sceneNavRow(n.s,0,LB,bigOpen);
+      if(bigOpen){
+        n.mid.forEach(m=>{
+          const midOpen=isSceneBranchOpen('mid',m.s.id);
+          html+=sceneNavRow(m.s,1,LB,midOpen);
+          if(midOpen){
+            m.small.forEach(s=>{html+=sceneNavRow(s,2,LB)});
+            if(!RO)html+=`<button type="button" class="scene-add-child scene-depth-2" data-act="addchild" data-pid="${m.s.id}" data-lv="3">＋ 小箱</button>`;
+          }
+        });
+        n.direct.forEach(s=>{html+=sceneNavRow(s,2,LB)});
+        if(!RO)html+=`<button type="button" class="scene-add-child scene-depth-1" data-act="addchild" data-pid="${n.s.id}" data-lv="2">＋ 中箱</button>`;
+      }
     });
   });
   if(filter===''&&(D.oMid.length||D.oSmall.length)){
-    html+='<div class="scene-group-title"><b>未所属</b><span>構成に割り当てられていない箱</span></div>';
-    D.oMid.forEach(m=>{html+=sceneNavRow(m.s,1,LB);m.small.forEach(s=>{html+=sceneNavRow(s,2,LB)});if(!RO)html+=`<button class="scene-add-child scene-depth-2" data-act="addchild" data-pid="${m.s.id}" data-lv="3">＋ 小箱</button>`});
-    D.oSmall.forEach(s=>{html+=sceneNavRow(s,1,LB)});
+    const unassignedCount=D.oMid.length+D.oSmall.length;
+    html+=`<button type="button" class="scene-unassigned" data-act="sceneUnassignedToggle" aria-expanded="${sceneTreeOpen.unassigned}"><span class="scene-arrow" aria-hidden="true">${sceneTreeOpen.unassigned?'▼':'▶'}</span><b>未所属（${unassignedCount}件）</b></button>`;
+    if(sceneTreeOpen.unassigned){
+      D.oMid.forEach(m=>{const midOpen=isSceneBranchOpen('mid',m.s.id);html+=sceneNavRow(m.s,1,LB,midOpen);if(midOpen){m.small.forEach(s=>{html+=sceneNavRow(s,2,LB)});if(!RO)html+=`<button type="button" class="scene-add-child scene-depth-2" data-act="addchild" data-pid="${m.s.id}" data-lv="3">＋ 小箱</button>`}});
+      D.oSmall.forEach(s=>{html+=sceneNavRow(s,1,LB)});
+    }
   }
   return html||'<p class="mut">この構成には箱書きがありません</p>';
 }
@@ -1430,7 +1446,7 @@ function sceneView(){
   const visible=S.scenes.filter(s=>SEL.scenePart===''||String(scenePartOf(s))===SEL.scenePart);
   if(!visible.some(s=>s.id===SEL.scene))SEL.scene=visible.length?visible[0].id:null;
   const selected=S.scenes.find(s=>s.id===SEL.scene)||null;
-  return `${msel()}<p class="hint">左で箱書きを選ぶと、右に詳細を表示します。構成を絞り込んで、箱の一覧を見やすくできます。</p><div class="ms2 scene-layout"><aside class="side scene-side"><label class="f"><span>構成で絞り込む</span><select id="scene-part-filter" data-scene-filter="1">${options}</select></label><div class="list scene-list">${sceneNavListHTML()}</div></aside><div class="detail scene-detail">${sceneDetailHTML(selected)}</div></div>`;
+  return `${msel()}<p class="hint">左で箱書きを選ぶと、右に詳細を表示します。構成を絞り込んで、箱の一覧を見やすくできます。</p><div class="ms2 scene-layout"><aside class="side scene-side"><label class="f"><span>構成で絞り込む</span><select id="scene-part-filter" data-scene-filter="1">${options}</select></label><div class="scene-tree-actions"><button type="button" class="sec sm" data-act="sceneExpandAll">すべて展開</button><button type="button" class="sec sm" data-act="sceneCollapseAll">すべて閉じる</button></div><div class="list scene-list">${sceneNavListHTML()}</div></aside><div class="detail scene-detail">${sceneDetailHTML(selected)}</div></div>`;
 }
 const tree=()=>{const D=treeD(),w=x=>({s:x,k:x.id}),mk=m=>({s:m.s,k:m.s.id,ch:m.small.map(w)});
   const T=D.nodes.map(n=>{const ch=n.mid.map(mk);if(n.direct.length)ch.push({s:null,k:'v'+n.s.id,ch:n.direct.map(w)});return {s:n.s,k:n.s.id,ch}});
@@ -1643,9 +1659,13 @@ document.addEventListener('click',async e=>{if(e.relationHandled)return;document
   if(act==='fsnew1'){const s=S.scenes[i],el=document.getElementById('fs-new-'+i),n=el?el.value.trim():'';if(!s||!n)return;S.fs=S.fs||[];S.fs.push({id:uid(),title:n,note:'',plant:[s.id],pay:[]});save();const y=window.scrollY;render();window.scrollTo(0,y);return}
   if(act==='pickw'){SEL.w=b.dataset.id;render();const dt=document.querySelector('.detail');if(dt&&window.innerWidth<640)dt.scrollIntoView({behavior:'smooth',block:'start'});else window.scrollTo(0,y0);return}
   if(act==='scenePick'){SEL.scene=b.dataset.id;render();const detail=document.querySelector('.scene-detail');if(detail&&window.innerWidth<640)detail.scrollIntoView({behavior:'smooth',block:'start'});return}
+  if(act==='sceneToggle'){const kind=b.dataset.branch,id=b.dataset.id;SEL.scene=id;sceneTreeOpen[kind][id]=!isSceneBranchOpen(kind,id);render();return}
+  if(act==='sceneUnassignedToggle'){sceneTreeOpen.unassigned=!sceneTreeOpen.unassigned;refreshSceneNav();return}
+  if(act==='sceneExpandAll'){const D=treeD();D.nodes.forEach(n=>{sceneTreeOpen.big[n.s.id]=true;n.mid.forEach(m=>{sceneTreeOpen.mid[m.s.id]=true})});D.oMid.forEach(m=>{sceneTreeOpen.mid[m.s.id]=true});sceneTreeOpen.unassigned=true;refreshSceneNav();return}
+  if(act==='sceneCollapseAll'){sceneTreeOpen.big=Object.create(null);sceneTreeOpen.mid=Object.create(null);sceneTreeOpen.unassigned=false;refreshSceneNav();return}
   if(act==='gobox'){tab='scenes';SEL.scene=b.dataset.id;render();return}
-  if(act==='addbig'){const id=uid();S.scenes.push({id,lv:1,part:+b.dataset.part,title:'',place:'',time:'',emv:'',chars:'',event:'',memo:''});SEL.scene=id;save();render();return}
-  if(act==='addchild'){const id=uid();S.scenes.push({id,lv:+b.dataset.lv,pid:b.dataset.pid,title:'',place:'',time:'',emv:'',chars:'',event:'',memo:''});SEL.scene=id;save();render();return}
+  if(act==='addbig'){const id=uid();S.scenes.push({id,lv:1,part:+b.dataset.part,title:'',place:'',time:'',emv:'',chars:'',event:'',memo:''});SEL.scene=id;sceneTreeOpen.big[id]=true;save();render();return}
+  if(act==='addchild'){const id=uid(),lv=+b.dataset.lv;S.scenes.push({id,lv,pid:b.dataset.pid,title:'',place:'',time:'',emv:'',chars:'',event:'',memo:''});SEL.scene=id;if(lv===2)sceneTreeOpen.big[b.dataset.pid]=true;else sceneTreeOpen.mid[b.dataset.pid]=true;save();render();return}
   if(act==='cgadd'){const el=document.getElementById('cgnew'),n=el?el.value.trim():'';S.cg=S.cg||[];if(!n||S.cg.includes(n))return;S.cg.push(n);SEL.cg=S.cg.length-1;save();render();return}
   if(act==='cgtog'){const n=(S.cg||[])[+b.dataset.g];cgOpen[n]=cgOpen[n]===false;refreshList();return}
   if(act==='reftog'){const g=R(b.dataset.s)[+b.dataset.g];if(g){const key=b.dataset.s+":"+g.id;refOpen[key]=refOpen[key]===false;refreshList()}return}

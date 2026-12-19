@@ -753,8 +753,50 @@ div.bx {
   font-size: 12px;
 }
 
+.scene-tree-actions {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.scene-tree-actions .sec.sm {
+  flex: 1;
+  padding: 5px 7px;
+  font-size: 12px;
+}
+
+.scene-unassigned {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 8px;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.scene-unassigned b {
+  font-size: 13px;
+}
+
 .scene-li {
   justify-content: flex-start;
+  gap: 7px;
+}
+
+.scene-arrow {
+  flex: 0 0 1em;
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.scene-arrow-empty {
+  visibility: hidden;
 }
 
 .scene-li.scene-depth-1 {
