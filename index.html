@@ -15,8 +15,19 @@
   <div class="quick"><button id="find-open">作品内検索</button><button class="sec" id="state">読み込み中</button></div>
   <dialog id="finder">
     <form method="dialog" class="bar sb"><b>作品内検索</b><button>閉じる</button></form>
-    <input id="find-word" type="search" placeholder="人物・資料・メモ・箱書き・本文" aria-label="検索語">
-    <label><input type="checkbox" id="find-full" checked> 設定やメモの内容も検索</label>
+    <input id="find-word" type="search" list="recent-words" placeholder="例　魔法 学校 -炎" aria-label="検索語" autocomplete="off">
+    <datalist id="recent-words"></datalist>
+    <details class="find-options">
+      <summary>検索条件</summary>
+      <div class="bar"><button id="find-all" class="sec">すべて選択</button><button class="sec" id="find-none">すべて解除</button></div>
+      <div id="find-kinds"></div>
+      <label><input type="checkbox" id="find-full" checked>設定・詳細内容も検索</label>
+    </details>
+    <details class="find-options"><summary>検索方法</summary>
+      <p>「魔法 学校」で両方、「魔法 OR 学校」でどちらかを検索します。空白は全角でも使えます。</p>
+      <p>「"魔法 学校"」で空白を含む語句を検索します。「-炎」はすべての候補から炎を含む項目を除きます。</p>
+      <p>同じ項目の複数の欄を照合します。本文は小箱単位、構成は現在の構成法が対象です。詳細を外しても本文と構成は検索できます。</p>
+    </details>
     <div id="matches" aria-live="polite"></div>
   </dialog>
   <dialog id="resolution"><form method="dialog" class="bar sb"><b>同期の競合</b><button>閉じる</button></form><div id="choices"></div></dialog>
@@ -516,15 +527,15 @@ const cgOpen={},refOpen={};let NEWGRP='',charQuery='',refQuery='';
 const cgSel=()=>{const g=S.cg||[];return SEL.cg>=0&&SEL.cg<g.length?SEL.cg:-1};
 const grpSel=(c,i)=>RO?((S.cg&&S.cg.length)?roBox('区分',c.grp||'未分類'):''):(S.cg&&S.cg.length)?`<label class="f"><span>区分</span><select data-a="chars" data-i="${i}" data-k="grp"><option value="">未分類</option>${S.cg.map(n=>`<option value="${esc(n)}" ${c.grp===n?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`:'';
 const cgDetail=()=>{const gi=cgSel();if(gi<0)return '';if(RO){const n=S.cg[gi];return `<section class="card"><div class="bar sb"><b>区分</b></div>${roBox('区分名',n)}<p class="hint">この区分の人物：${S.chars.filter(x=>(x.grp||'')===n).length}人</p></section>`}const G=S.cg,n=G[gi],cnt=S.chars.filter(x=>(x.grp||'')===n).length;return `<section class="card"><div class="bar sb"><b>区分</b><button data-act="cgup" data-g="${gi}" ${gi===0?'disabled':''}>↑</button><button data-act="cgdown" data-g="${gi}" ${gi===G.length-1?'disabled':''}>↓</button><button data-act="cgdel" data-g="${gi}">区分を削除</button></div><label class="f"><span>区分名</span><input data-cgn="${gi}" value="${esc(n)}"></label><p class="hint">この区分の人物：${cnt}人。区分を削除すると、人物は「未分類」に移ります。</p></section>`};
-const charList=()=>{const i=selChar(),G=S.cg||[],g=cgSel(),q=charQuery.trim().toLocaleLowerCase();
+const charList=()=>{const i=selChar(),G=S.cg||[],g=cgSel(),q=charQuery.trim(),test=makeFilter("chars",q);
   const row=(x,k,sub)=>`<button class="li${sub?' sub':''}${k===i&&g<0?' on':''}" data-act="pick" data-t="chars" data-i="${k}">${esc(x.name)||'人物 '+(k+1)}${linked(x)?'<span class="badge">共有</span>':''}${cntBadge(x)}</button>`;
-  const all=S.chars.map((x,k)=>({x,k})).filter(o=>!q||String(o.x.name||'').toLocaleLowerCase().includes(q));
+  const all=S.chars.map((x,k)=>({x,k})).filter(o=>test(o.x));
   if(!G.length)return all.map(o=>row(o.x,o.k,false)).join('')||(S.chars.length?'<p class="mut">条件に合う項目がありません</p>':'<p class="mut">まだ人物がいません</p>');
-  let h=G.map((n,gi)=>{const m=all.filter(o=>(o.x.grp||'')===n);return `<div class="gh"><button class="li lh${gi===g?' on':''}" data-act="pick" data-t="cg" data-g="${gi}">${esc(n)}（${m.length}）</button><button class="tg" data-act="cgtog" data-g="${gi}" aria-label="開閉">${cgOpen[n]===false?'▸':'▾'}</button></div>`+(cgOpen[n]===false?'':m.map(o=>row(o.x,o.k,true)).join(''))}).join('');
+  let h=G.map((n,gi)=>{const m=all.filter(o=>(o.x.grp||'')===n);return `<div class="gh"><button class="li lh${gi===g?' on':''}" data-act="pick" data-t="cg" data-g="${gi}">${esc(n)}（${m.length}）</button><button class="tg" data-act="cgtog" data-g="${gi}" aria-label="開閉">${cgOpen[n]===false?'▸':'▾'}</button></div>`+(!q&&cgOpen[n]===false?'':m.map(o=>row(o.x,o.k,true)).join(''))}).join('');
   const un=all.filter(o=>!G.includes(o.x.grp||''));
   if(un.length)h+=`<div class="lh2">未分類（${un.length}）</div>`+un.map(o=>row(o.x,o.k,true)).join('');
   return h||'<p class="mut">条件に合う項目がありません</p>'};
-const charsHead=()=>`<p class="hint">人物ごとの設定を残します。左の一覧から選ぶと、右に詳細が表示されます。</p><div class="ms2"><div class="side"><label class="f search-box"><span>人物を検索</span><input type="search" data-search="chars" value="${esc(charQuery)}" placeholder="名前"></label><p class="hint search-count">該当：${S.chars.filter(c=>!charQuery.trim()||String(c.name||'').toLocaleLowerCase().includes(charQuery.trim().toLocaleLowerCase())).length}件／全${S.chars.length}件</p><div class="list">${charList()}</div>${RO?'':`<button class="add sm" data-act="add" data-k="chars">＋ 人物を追加</button>${shAddUI()}<div class="wbar"><input id="cgnew" placeholder="新しい区分名" aria-label="新しい区分名"><button class="sec" data-act="cgadd">＋ 区分を追加</button></div>`}</div><div class="detail">${cgDetail()}`;
+const charsHead=()=>`<p class="hint">人物ごとの設定を残します。左の一覧から選ぶと、右に詳細が表示されます。</p><div class="ms2"><div class="side">${tabSearchBox("chars",charQuery,"名前・設定・役割")}<div class="list">${charList()}</div>${RO?'':`<button class="add sm" data-act="add" data-k="chars">＋ 人物を追加</button>${shAddUI()}<div class="wbar"><input id="cgnew" placeholder="新しい区分名" aria-label="新しい区分名"><button class="sec" data-act="cgadd">＋ 区分を追加</button></div>`}</div><div class="detail">${cgDetail()}`;
 /**
  * 人物に紐づく関係性を、関係一覧・詳細・転機として表示します。
  * 関係の向きは人物IDで保持し、どちらの人物から開いても同じ一件を編集します。
@@ -554,7 +565,7 @@ const relationView=(c,i)=>{
   return `<section class="card relation-card"><div class="bar sb"><b>人物関係（${related.length}）</b></div><p class="hint">同じ作品内の人物を結び、双方の認識や物語中の変化を記録します。</p>${RO?'':available.length?`<div class="xh"><select id="rel-target-${i}" aria-label="関係を追加する相手">${options}</select><button class="sec" data-act="reladd" data-i="${i}">関係を追加</button></div>`:'<p class="hint">関係を登録するには、ほかの人物を追加してください。</p>'}<div class="relation-list">${rows}</div>${detail}</section>`;
 };
 const refSel=()=>{const G=[...S.refs.map((g,gi)=>({g,sc:'w',gi})),...(SRD?SRD.refs.map((g,gi)=>({g,sc:'s',gi})):[])];let cur=G.find(x=>x.sc===SEL.r.sc&&x.gi===SEL.r.gi);if(!cur&&G.length){cur=G[0];SEL.r={sc:cur.sc,gi:cur.gi,ii:-1}}const ii=cur&&SEL.r.ii>=0&&SEL.r.ii<(cur.g.items||[]).length?SEL.r.ii:-1;return {G,cur,ii}};
-const refSide=()=>{const {G,cur,ii}=refSel(),q=refQuery.trim().toLocaleLowerCase();return G.map(({g,sc,gi})=>{const on=cur&&cur.sc===sc&&cur.gi===gi,key=sc+":"+g.id,open=refOpen[key]!==false,items=(g.items||[]).map((it,k)=>({it,k})).filter(x=>!q||String(x.it.title||'').toLocaleLowerCase().includes(q));if(q&&!items.length)return '';return `<div class="gh"><button class="li lh${on&&ii===-1?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}">${esc(g.name)||'（区分名なし）'}（${q?items.length:(g.items||[]).length}）${sc==='s'?'<span class="badge">共有</span>':''}</button><button class="tg" data-act="reftog" data-s="${sc}" data-g="${gi}" aria-label="区分を${open?'閉じる':'開く'}" aria-expanded="${open}">${open?'▾':'▸'}</button></div>`+(open?items.map(({it,k})=>{const hName=S.chars.filter(c=>(c.keyItems||[]).includes(it.id)).map(c=>c.name||"名前なし").join("、");return `<button class="li sub${on&&ii===k?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}" data-j="${k}"><span class="lt">${esc(it.title)||'資料 '+(k+1)}</span>${hName?`<span class="badge">${esc(hName)}</span>`:''}</button>`}).join(''):'')}).join('')||(q?'<p class="mut">条件に合う項目がありません</p>':'<p class="mut">まだ区分がありません</p>')};
+const refSide=()=>{const {G,cur,ii}=refSel(),q=refQuery.trim(),test=makeFilter("refs",q);return G.map(({g,sc,gi})=>{const on=cur&&cur.sc===sc&&cur.gi===gi,key=sc+":"+g.id,open=!!q||refOpen[key]!==false,items=(g.items||[]).map((it,k)=>({it,k})).filter(x=>test(x.it));if(q&&!items.length)return '';return `<div class="gh"><button class="li lh${on&&ii===-1?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}">${esc(g.name)||'（区分名なし）'}（${q?items.length:(g.items||[]).length}）${sc==='s'?'<span class="badge">共有</span>':''}</button><button class="tg" data-act="reftog" data-s="${sc}" data-g="${gi}" aria-label="区分を${open?'閉じる':'開く'}" aria-expanded="${open}">${open?'▾':'▸'}</button></div>`+(open?items.map(({it,k})=>{const hName=S.chars.filter(c=>(c.keyItems||[]).includes(it.id)).map(c=>c.name||"名前なし").join("、");return `<button class="li sub${on&&ii===k?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}" data-j="${k}"><span class="lt">${esc(it.title)||'資料 '+(k+1)}</span>${hName?`<span class="badge">${esc(hName)}</span>`:''}</button>`}).join(''):'')}).join('')||(q?'<p class="mut">条件に合う項目がありません</p>':'<p class="mut">まだ区分がありません</p>')};
 const refreshList=()=>{const sl=document.querySelector('.side .list');if(!sl)return;if(tab==='chars')sl.innerHTML=charList();else if(tab==='refs')sl.innerHTML=refSide()};
 let SRD=null;
 const SF0=['sex','numer','bday','blood','past'];
@@ -703,14 +714,14 @@ const fmtN=n=>n.toLocaleString('ja-JP');
 const STN={'':'未着手',draft:'下書き',done:'推敲済'};
 const stIdx=s=>s.status==='done'?2:s.status==='draft'?1:0;
 const selW=()=>{const L=smallsInOrder();if(!L.some(x=>x.id===SEL.w))SEL.w=L.length?L[0].id:null;return SEL.w};
-const writeList=()=>{const L=smallsInOrder(),LB=labels(),cur=selW();return L.map(s=>`<button class="li${s.id===cur?' on':''}" data-act="pickw" data-id="${s.id}"><span class="dot d${stIdx(s)}"></span><span class="lt">${esc(LB[s.id].replace('小箱 ',''))}｜${esc(sn(s)||s.place||'（無題）')}</span><span class="cnt">${fmtN(cc(s))}</span></button>`).join('')||'<p class="mut">小箱がありません</p>'};
+const writeList=()=>{const L=smallsInOrder(),LB=labels(),cur=selW();return L.filter(makeFilter("write",extraQueries.write)).map(s=>`<button class="li${s.id===cur?' on':''}" data-act="pickw" data-id="${s.id}"><span class="dot d${stIdx(s)}"></span><span class="lt">${esc(LB[s.id].replace('小箱 ',''))}｜${esc(sn(s)||s.place||'（無題）')}</span><span class="cnt">${fmtN(cc(s))}</span></button>`).join('')||(extraQueries.write ? '<p class="mut">該当する本文がありません</p>' : '<p class="mut">小箱がありません</p>')};
 const wsumHtml=()=>{const L=smallsInOrder(),n=L.length,tot=L.reduce((a,s)=>a+cc(s),0),pg=tot/400,k=[0,0,0];L.forEach(s=>{k[stIdx(s)]++});
   const prog=n?Math.round((k[2]+k[1]*0.5)/n*100):0,g=S.goal||{},G=parseFloat(g.pages)||0,dl=g.deadline;
   let h=`<div>全体：${fmtN(tot)}字（原稿用紙 ${pg.toFixed(1)}枚）／小箱 ${n}（未着手 ${k[0]}・下書き ${k[1]}・推敲済 ${k[2]}）</div><div class="pbar"><i style="width:${prog}%"></i></div><div>進捗：${prog}％（推敲済＝100％、下書き＝50％で計算）</div>`;
   if(G)h+=`<div>目標 ${G}枚に対して ${(pg/G*100).toFixed(0)}％（あと ${Math.max(0,G-pg).toFixed(1)}枚）</div>`;
   if(dl){const d=Math.ceil((new Date(dl+'T23:59:59')-new Date())/86400000);h+=`<div>締切：${esc(dl)}（${d>=0?'あと'+d+'日':'締切を過ぎています'}${G&&d>0&&G>pg?'／1日あたり約'+((G-pg)/d).toFixed(1)+'枚':''}）</div>`}
   return h};
-const refreshWrite=()=>{const e=document.getElementById('wsum');if(e)e.innerHTML=wsumHtml();const sl=document.querySelector('.side .list');if(sl&&tab==='write')sl.innerHTML=writeList();const c=document.getElementById('wcnt');if(c){const s=S.scenes.find(x=>x.id===SEL.w);if(s)c.textContent=fmtN(cc(s))}};
+const refreshWrite=()=>{const e=document.getElementById('wsum');if(e)e.innerHTML=wsumHtml();const sl=document.querySelector('.side .list');if(sl&&tab==="write"){sl.innerHTML=writeList();if(extraQueries.write)updateSearchCount()}const c=document.getElementById('wcnt');if(c){const s=S.scenes.find(x=>x.id===SEL.w);if(s)c.textContent=fmtN(cc(s))}};
 const fsNo=n=>CIRC[n]||('('+(n+1)+')');
 const fsOf=sid=>{const F=S.fs||[],m=F.map((f,n)=>[f,n]);return {plant:m.filter(([f])=>(f.plant||[]).includes(sid)),pay:m.filter(([f])=>(f.pay||[]).includes(sid))}};
 const fsMark=sid=>{const o=fsOf(sid);if(!o.plant.length&&!o.pay.length)return '';return `<span class="fm">${o.plant.map(([f,n])=>'◆'+fsNo(n)).join('')}${o.pay.map(([f,n])=>'◇'+fsNo(n)).join('')}</span>`};
@@ -720,7 +731,7 @@ const fsInfo=f=>{const L=smallsInOrder(),pos={};L.forEach((s,k)=>{pos[s.id]=k});
   else if(!pl.length){st='warn';msg='張る場面が決まっていません'}
   else if(Math.min(...py.map(x=>pos[x]))<Math.min(...pl.map(x=>pos[x]))){st='warn';msg='回収する場面が、張る場面より前にあります'}
   return {pl,py,st,msg}};
-const fsList=()=>{const F=S.fs||[];return F.map((f,n)=>{const info=fsInfo(f);return `<button class="li${f.id===SEL.f?' on':''}" data-act="pickf" data-id="${f.id}"><span class="dot dk-${info.st}"></span><span class="lt">${fsNo(n)} ${esc(f.title)||'（名前なし）'}</span></button>`}).join('')||'<p class="mut">まだ伏線がありません</p>'};
+const fsList=()=>{const F=S.fs||[],test=makeFilter("fs",extraQueries.fs);return F.map((f,n)=>{if(!test(f))return "";const info=fsInfo(f);return `<button class="li${f.id===SEL.f?' on':''}" data-act="pickf" data-id="${f.id}"><span class="dot dk-${info.st}"></span><span class="lt">${fsNo(n)} ${esc(f.title)||'（名前なし）'}</span></button>`}).join('')||(extraQueries.fs ? '<p class="mut">該当する伏線がありません</p>' : '<p class="mut">まだ伏線がありません</p>')};
 const fsBox=(s,i)=>{const F=S.fs||[],o=fsOf(s.id);
   const chip=([f,n],k,sym)=>`<span class="fchip fk-${k}"><button data-act="fsview" data-id="${f.id}">${sym}${fsNo(n)} ${esc(f.title)||'（名前なし）'}</button>${RO?'':`<button class="fx" data-act="fsunlink" data-fid="${f.id}" data-sid="${s.id}" data-k="${k}" aria-label="外す">×</button>`}</span>`;
   const chips=o.plant.map(x=>chip(x,'plant','◆')).join('')+o.pay.map(x=>chip(x,'pay','◇')).join('');
@@ -946,10 +957,9 @@ function memoAllTags() {
  */
 function memoVisible() {
   const selected = MEMO_UI.filterTags;
-  const query = MEMO_UI.query.trim().toLocaleLowerCase();
+  const test = makeFilter("memo", MEMO_UI.query);
   return memoList().filter(function (memo) {
-    const matchesQuery = !query || String(memo.title || "").toLocaleLowerCase().includes(query)
-      || String(memo.body || "").toLocaleLowerCase().includes(query);
+    const matchesQuery = test(memo);
     return matchesQuery && selected.every(function (tag) {
       return (memo.tags || []).includes(tag);
     });
@@ -1101,7 +1111,7 @@ function memoDetailHtml(memo) {
 function memoView() {
   const total = memoList().length;
   const visible = memoVisible().length;
-  const countText = MEMO_UI.filterTags.length > 0
+  const countText = MEMO_UI.filterTags.length > 0 || MEMO_UI.query.trim()
     ? "該当：" + visible + "件（全" + total + "件）"
     : "全" + total + "件";
 
@@ -1413,8 +1423,8 @@ const sceneNavRow=(s,depth,LB,open=false)=>{
   return `<button type="button" class="li scene-li scene-depth-${depth}${s.id===SEL.scene?' on':''}" data-act="${expandable?'sceneToggle':'scenePick'}" data-id="${esc(s.id)}" ${expandable?`data-branch="${kind}" aria-expanded="${open}"`:''}><span class="scene-arrow${expandable?'':' scene-arrow-empty'}" aria-hidden="true">${expandable?(open?'▼':'▶'):''}</span><span class="lt">${esc(title)}</span></button>`;
 };
 function sceneNavListHTML(){
-  const M=METHODS[S.method||'kisho'],D=treeD(),LB=labels(),filter=SEL.scenePart,q=SEL.sceneQuery.trim().toLocaleLowerCase();
-  const matches=s=>(filter===''||String(scenePartOf(s))===filter)&&(!q||[s.title,s.event,s.place].some(v=>String(v||'').toLocaleLowerCase().includes(q)));
+  const M=METHODS[S.method||'kisho'],D=treeD(),LB=labels(),filter=SEL.scenePart,q=SEL.sceneQuery.trim(),test=makeFilter("scenes",q);
+  const matches=s=>(filter===''||String(scenePartOf(s))===filter)&&test(s);
   let html='';
   M.p.forEach((part,pi)=>{
     if(filter!==''&&filter!==String(pi))return;
@@ -1443,7 +1453,7 @@ function sceneNavListHTML(){
   if(filter===''&&(D.oMid.length||D.oSmall.length)){
     const unassignedCount=D.oMid.length+D.oSmall.length;
     html+=`<button type="button" class="scene-unassigned" data-act="sceneUnassignedToggle" aria-expanded="${sceneTreeOpen.unassigned}"><span class="scene-arrow" aria-hidden="true">${sceneTreeOpen.unassigned?'▼':'▶'}</span><b>未所属（${unassignedCount}件）</b></button>`;
-    if(sceneTreeOpen.unassigned){
+    if(sceneTreeOpen.unassigned||q){
       D.oMid.filter(m=>!q||matches(m.s)||m.small.some(matches)).forEach(m=>{const midOpen=isSceneBranchOpen('mid',m.s.id);html+=sceneNavRow(m.s,1,LB,midOpen);if(midOpen||q){m.small.filter(s=>!q||matches(s)).forEach(s=>{html+=sceneNavRow(s,2,LB)});if(!RO&&!q)html+=`<button type="button" class="scene-add-child scene-depth-2" data-act="addchild" data-pid="${m.s.id}" data-lv="3">＋ 小箱</button>`}});
       D.oSmall.filter(s=>!q||matches(s)).forEach(s=>{html+=sceneNavRow(s,1,LB)});
     }
@@ -1467,8 +1477,8 @@ function sceneView(){
   const visible=S.scenes.filter(s=>SEL.scenePart===''||String(scenePartOf(s))===SEL.scenePart);
   if(!visible.some(s=>s.id===SEL.scene))SEL.scene=visible.length?visible[0].id:null;
   const selected=S.scenes.find(s=>s.id===SEL.scene)||null;
-  const sceneMatches=S.scenes.filter(s=>(SEL.scenePart===''||String(scenePartOf(s))===SEL.scenePart)&&(!SEL.sceneQuery.trim()||[s.title,s.event,s.place].some(v=>String(v||'').toLocaleLowerCase().includes(SEL.sceneQuery.trim().toLocaleLowerCase())))).length;
-  return `${msel()}<p class="hint">左で箱書きを選ぶと、右に詳細を表示します。構成を絞り込んで、箱の一覧を見やすくできます。</p><div class="ms2 scene-layout"><aside class="side scene-side"><label class="f"><span>構成で絞り込む</span><select id="scene-part-filter" data-scene-filter="1">${options}</select></label><label class="f search-box"><span>箱書きを検索</span><input type="search" data-search="scenes" value="${esc(SEL.sceneQuery)}" placeholder="タイトル・出来事・場所"></label><p class="hint search-count">該当：${sceneMatches}件／全${S.scenes.length}件</p><div class="scene-tree-actions"><button type="button" class="sec sm" data-act="sceneExpandAll">すべて展開</button><button type="button" class="sec sm" data-act="sceneCollapseAll">すべて閉じる</button></div><div class="list scene-list">${sceneNavListHTML()}</div></aside><div class="detail scene-detail">${sceneDetailHTML(selected)}</div></div>`;
+
+  return `${msel()}<p class="hint">左で箱書きを選ぶと、右に詳細を表示します。構成を絞り込んで、箱の一覧を見やすくできます。</p><div class="ms2 scene-layout"><aside class="side scene-side"><label class="f"><span>構成で絞り込む</span><select id="scene-part-filter" data-scene-filter="1">${options}</select></label>${tabSearchBox("scenes",SEL.sceneQuery,"タイトル・登場人物・場所")}<div class="scene-tree-actions"><button type="button" class="sec sm" data-act="sceneExpandAll">すべて展開</button><button type="button" class="sec sm" data-act="sceneCollapseAll">すべて閉じる</button></div><div class="list scene-list">${sceneNavListHTML()}</div></aside><div class="detail scene-detail">${sceneDetailHTML(selected)}</div></div>`;
 }
 const tree=()=>{const D=treeD(),w=x=>({s:x,k:x.id}),mk=m=>({s:m.s,k:m.s.id,ch:m.small.map(w)});
   const T=D.nodes.map(n=>{const ch=n.mid.map(mk);if(n.direct.length)ch.push({s:null,k:'v'+n.s.id,ch:n.direct.map(w)});return {s:n.s,k:n.s.id,ch}});
@@ -1535,7 +1545,7 @@ const VIEWS={
       const opts=k=>L.filter(x=>!(f[k]||[]).includes(x.id)).map(x=>`<option value="${x.id}">${esc(LB[x.id])}｜${esc(sn(x)||x.place||'')}</option>`).join('');
       const blk=(k,sym,title)=>{const ids=k==='plant'?inf.pl:inf.py;return `<div class="f"><span>${sym} ${title}（${ids.length}）</span>${ids.map(sid=>row(sid,k)).join('')||'<p class="hint">まだありません。</p>'}${!RO&&L.length?`<div class="xh"><select id="fsadd-${k}">${opts(k)}</select><button class="sec" data-act="fsaddsc" data-fid="${f.id}" data-k="${k}">追加</button></div>`:''}</div>`};
       det=`<section class="card" style="border-left-color:var(--c3)"><div class="bar sb"><b>伏線 ${no}</b>${RO?'':`<button data-act="fsmove" data-id="${f.id}" data-delta="-1" ${F.indexOf(f)===0?"disabled":""} aria-label="上へ">↑</button><button data-act="fsmove" data-id="${f.id}" data-delta="1" ${F.indexOf(f)===F.length-1?"disabled":""} aria-label="下へ">↓</button><button data-act="fsdel" data-id="${f.id}">削除</button>`}</div><div class="fsmsg ${inf.st}">${inf.msg}</div>${ip('名前','data-ft="'+f.id+'"',f.title,'例：机の中の古い手紙')}${ta('内容・メモ（何を仕込み、どう回収するか）','data-fn="'+f.id+'"',f.note,3)}${blk('plant','◆','張る場面')}${blk('pay','◇','回収する場面')}</section>`}
-    return `<p class="hint">伏線を張る場面（◆）と、回収する場面（◇）を、小箱に結びつけます。未回収や、順番の逆転は、一覧と詳細でお知らせします。</p><div class="card"><div>未回収 ${cnt.bad}件／要確認 ${cnt.warn}件／回収済み ${cnt.ok}件</div></div><div class="ms2"><div class="side"><div class="list">${fsList()}</div>${RO?'':`<button class="add sm" data-act="fsnew">＋ 伏線を追加</button>`}</div><div class="detail">${det}</div></div>`},
+    return `<p class="hint">伏線を張る場面（◆）と、回収する場面（◇）を、小箱に結びつけます。未回収や、順番の逆転は、一覧と詳細でお知らせします。</p><div class="card"><div>未回収 ${cnt.bad}件／要確認 ${cnt.warn}件／回収済み ${cnt.ok}件</div></div><div class="ms2"><div class="side">${tabSearchBox("fs",extraQueries.fs,"タイトル・内容・場面")}<div class="list">${fsList()}</div>${RO?'':`<button class="add sm" data-act="fsnew">＋ 伏線を追加</button>`}</div><div class="detail">${det}</div></div>`},
   write:()=>{const L=smallsInOrder(),LB=labels(),cur=selW(),s=L.find(x=>x.id===cur),g=S.goal||{};
     const top=`<section class="card"><div class="bar"><b>全体の進み具合</b></div><div class="row"><label class="f"><span>目標の枚数（400字詰め）</span><input type="number" min="0" step="0.5" data-gp="1" value="${esc(g.pages)}" placeholder="例：30"></label><label class="f"><span>締切</span><input type="date" data-gd="1" value="${esc(g.deadline)}"></label></div><div id="wsum" class="wsum">${wsumHtml()}</div></section>`;
     let det='<div class="empty">箱書きタブで小箱をつくると、ここで本文を書けます。</div>';
@@ -1544,13 +1554,13 @@ const VIEWS={
       const toolbar=`<div class="write-toolbar" role="toolbar" aria-label="執筆用アクション"><button type="button" class="sec write-tool" data-act="wtool" data-tool="space" aria-label="全角スペースを挿入" title="全角スペースを挿入"><span class="write-icon" aria-hidden="true">↔</span></button><button type="button" class="sec write-tool" data-act="wtool" data-tool="brackets" aria-label="かぎ括弧を挿入" title="かぎ括弧を挿入"><span class="write-icon" aria-hidden="true">「」</span></button><button type="button" class="sec write-tool" data-act="wtool" data-tool="ellipsis" aria-label="三点リーダーを挿入" title="三点リーダーを挿入"><span class="write-icon" aria-hidden="true">…</span></button><button type="button" class="sec write-tool" data-act="wtool" data-tool="dash" aria-label="ダッシュを挿入" title="ダッシュを挿入"><span class="write-icon" aria-hidden="true">—</span></button><button type="button" class="sec write-tool" data-act="wtool" data-tool="ruby" aria-label="選択した文字にルビを付ける" title="選択した文字にルビを付ける"><span class="write-icon write-ruby-icon" aria-hidden="true">文<small>あ</small></span></button></div>`;
       const body=writeReading?`<div class="write-reading" lang="ja">${rubyHtml(s.text)}</div>`:`${toolbar}<textarea class="write-editor" rows="20" data-tx="${s.id}" placeholder="ここに本文を書きます">${esc(s.text||'')}</textarea>`;
       det=`<section class="card" style="border-left-color:var(--c3)"><div class="bar sb"><b>${esc(LB[s.id])}</b><button data-act="gobox" data-id="${s.id}">箱書きで開く</button></div><label class="f"><span>状態</span><select data-st="${s.id}" ${writeReading?'disabled':''}>${Object.entries(STN).map(([k,v])=>`<option value="${k}" ${(s.status||'')===k?'selected':''}>${v}</option>`).join('')}</select></label>${ctx.includes('<div>')?ctx:''}${writingControls(L,cur)}<div class="write-body"><div class="write-body-head"><b>本文（<span id="wcnt">${fmtN(cc(s))}</span>字）</b></div>${body}</div></section>`}
-    return `<p class="hint">小箱ごとに本文を書きます。箱書きの順番に、原稿がつながります。</p>${top}<div class="write-modebar"><button class="sec" data-act="wmode" aria-pressed="${writeReading}">${writeReading?'✎ 編集画面':'◉ 閲覧画面'}</button><span class="hint">${writeReading?'ルビを振って表示します。':'編集画面ではルビ記法が表示されます。'}</span></div><div class="ms2"><div class="side"><div class="list">${writeList()}</div></div><div class="detail">${det}</div></div>`},
+    return `<p class="hint">小箱ごとに本文を書きます。箱書きの順番に、原稿がつながります。</p>${top}<div class="write-modebar"><button class="sec" data-act="wmode" aria-pressed="${writeReading}">${writeReading?'✎ 編集画面':'◉ 閲覧画面'}</button><span class="hint">${writeReading?'ルビを振って表示します。':'編集画面ではルビ記法が表示されます。'}</span></div><div class="ms2"><div class="side">${tabSearchBox("write",extraQueries.write,"本文のキーワード")}<div class="list">${writeList()}</div></div><div class="detail">${det}</div></div>`},
   refs:()=>{const {cur,ii}=refSel();
     let det=RO?'<div class="empty">資料はまだありません。編集モードにすると、区分を追加できます。</div>':'<div class="empty">左の「＋ 区分を追加」から作りましょう。</div>';
     if(cur){const {g,sc,gi}=cur;
       if(ii===-1)det=RO?`<section class="card"><div class="bar sb"><b>区分</b>${sc==='s'?'<span class="badge">共有</span>':''}</div>${roBox('区分名',g.name)}<p class="hint">資料：${(g.items||[]).length}件</p></section>`:`<section class="card"><div class="bar sb"><b>区分</b>${sc==='s'?'<span class="badge">共有</span>':''}${sc==='w'&&!SRD?'':`<button data-act="gmove" data-s="${sc}" data-i="${gi}">${sc==='s'?'この作品だけにする':'シリーズで共有する'}</button>`}<button data-act="rdel" data-s="${sc}" data-i="${gi}">区分を削除</button></div><label class="f"><span>区分名</span><input data-gn="${sc}.${gi}" value="${esc(g.name)}" placeholder="例：舞台設定"></label><button class="add sm" data-act="radd" data-s="${sc}" data-i="${gi}">＋ 資料を追加</button></section>`;
       else{const it=g.items[ii],r=`data-r="${sc}.${gi}.${ii}"`;if(!Array.isArray(it.texts))it.texts=it.body?[{k:'内容・出典',v:it.body}]:[{k:'',v:''}];const holders=S.chars.filter(c=>(c.keyItems||[]).includes(it.id));const holderNames=holders.map(c=>c.name||"名前なし").join("、");const holderUI=`<div class="f"><span>キーアイテム保持者</span><div class="robox">${esc(holderNames||"未設定")}</div></div>`;const textsUI=RO?((it.texts||[]).filter(x=>x.k||x.v).map(x=>roBox(esc(x.k)||'内容',x.v)).join('')||roBox('内容','（未入力）')):((it.texts||[]).map((x,j)=>`<div class="xf"><div class="xh"><input data-rtx="${sc}.${gi}.${ii}.${j}" data-rtxk="k" value="${esc(x.k)}" placeholder="項目名（例：由来、能力、特徴など）" aria-label="項目名"><button data-act="rtxdel" data-s="${sc}" data-g="${gi}" data-i="${ii}" data-j="${j}">削除</button></div><textarea rows="3" data-rtx="${sc}.${gi}.${ii}.${j}" data-rtxk="v" placeholder="内容を入力" aria-label="内容">${esc(x.v)}</textarea></div>`).join('')+`<button class="add sm" data-act="rtxadd" data-s="${sc}" data-g="${gi}" data-i="${ii}">＋ テキスト欄を追加</button>`);det=`<section class="card"><div class="bar sb"><b>${esc(g.name)||'区分'}｜資料 ${ii+1}</b>${RO?'':`<button data-act="rmove" data-s="${sc}" data-g="${gi}" data-j="${ii}" data-delta="-1" ${ii===0?'disabled':''} aria-label="上へ">↑</button><button data-act="rmove" data-s="${sc}" data-g="${gi}" data-j="${ii}" data-delta="1" ${ii===g.items.length-1?'disabled':''} aria-label="下へ">↓</button><button data-act="ridel" data-s="${sc}" data-i="${gi}" data-j="${ii}">削除</button>`}</div>${ip('タイトル',r+' data-rk="title"',it.title)}${ip('ふりがな',r+' data-rk="ruby"',it.ruby)}${imgs(it,'refs.'+sc+'.'+gi+'.'+ii)}${holderUI}${textsUI}</section>`}}
-    return `<p class="hint">設定資料を区分ごとにためておく場所です。左の一覧から選ぶと、右に詳細が表示されます。${SRD?'「共有」の区分は、同じシリーズの全作品に表示されます。':''}</p><div class="ms2"><div class="side"><label class="f search-box"><span>資料を検索</span><input type="search" data-search="refs" value="${esc(refQuery)}" placeholder="タイトル"></label><p class="hint search-count" id="ref-search-count">検索件数を読み込みます</p><div class="list">${refSide()}</div>${RO?'':`<button class="add sm" data-act="gadd" data-s="w">＋ 区分を追加</button>${SRD?'<button class="add sm" data-act="gadd" data-s="s">＋ 共有の区分を追加</button>':''}`}</div><div class="detail">${det}</div></div>`},
+    return `<p class="hint">設定資料を区分ごとにためておく場所です。左の一覧から選ぶと、右に詳細が表示されます。${SRD?'「共有」の区分は、同じシリーズの全作品に表示されます。':''}</p><div class="ms2"><div class="side">${tabSearchBox("refs",refQuery,"タイトル・内容")}<div class="list">${refSide()}</div>${RO?'':`<button class="add sm" data-act="gadd" data-s="w">＋ 区分を追加</button>${SRD?'<button class="add sm" data-act="gadd" data-s="s">＋ 共有の区分を追加</button>':''}`}</div><div class="detail">${det}</div></div>`},
   series:()=>{const sid=curSid(),sr=WL.series.find(s=>s.id===sid);
     const opts='<option value="">なし</option>'+WL.series.map(s=>`<option value="${s.id}" ${s.id===sid?'selected':''}>${esc(s.name)||'（無題）'}</option>`).join('');
     const h=`<p class="hint">シリーズに入れると、人物と資料を作品どうしで共有できます。新しい作品は、いまの作品と同じシリーズに入ります。</p><label class="f"><span>この作品が属するシリーズ</span><select data-ws="1">${opts}</select></label><p><button class="sec" data-act="snew">＋ 新しいシリーズを作る</button></p>`;
@@ -1574,21 +1584,18 @@ function render(){
   NAV_LAST[activeGroup.id]=tab;
   document.getElementById('tabs').innerHTML=`<div class="nav-main" role="tablist" aria-label="メニュー分類">${NAV_GROUPS.map(group=>`<button role="tab" data-act="navgroup" data-k="${group.id}" aria-selected="${group.id===activeGroup.id}" aria-controls="nav-subtabs">${group.label}</button>`).join('')}</div><div class="nav-sub" id="nav-subtabs" role="tablist" aria-label="${activeGroup.label}">${activeGroup.tabs.map(([key,label])=>`<button role="tab" data-act="tab" data-k="${key}" aria-selected="${key===tab}">${label}</button>`).join('')}</div>`;
   const sh=document.querySelector('.sheet'),sl=sh?sh.scrollLeft:0;RO=(tab in EDIT)&&!EDIT[tab];const ls=document.querySelector('.side .list'),lt=(ls&&lastTab===tab)?ls.scrollTop:0,main=document.getElementById('main');main.innerHTML=(tab in EDIT?modeBar():'')+VIEWS[tab]();main.classList.toggle('relation-scroll-room',tab==='chars'&&!!SEL.relationship);lastTab=tab;const ls2=document.querySelector('.side .list');if(ls2&&lt)ls2.scrollTop=lt;const sh2=document.querySelector('.sheet');if(sh2)sh2.scrollLeft=sl;
-  document.querySelector('.title').value=S.title||'';renderWbar();fetchVisible();
+  document.querySelector('.title').value=S.title||'';renderWbar();fetchVisible();updateSearchCount();
 }
 document.addEventListener('input',e=>{
   const t=e.target,d=t.dataset;
   if (t.closest("dialog") || t.id === "restore-all") return;
-  if(d.search==='chars'){charQuery=t.value;const list=document.querySelector('.side .list');if(list&&tab==='chars')list.innerHTML=charList();const count=document.querySelector('.search-count');if(count)count.textContent='該当：'+S.chars.filter(c=>!charQuery.trim()||String(c.name||'').toLocaleLowerCase().includes(charQuery.trim().toLocaleLowerCase())).length+'件／全'+S.chars.length+'件';return}
-  if(d.search==='refs'){refQuery=t.value;const list=document.querySelector('.side .list');if(list&&tab==='refs')list.innerHTML=refSide();const all=[...S.refs,...(SRD?SRD.refs:[])].flatMap(g=>g.items||[]),q=refQuery.trim().toLocaleLowerCase(),count=document.querySelector('.search-count');if(count)count.textContent='該当：'+all.filter(it=>!q||String(it.title||'').toLocaleLowerCase().includes(q)).length+'件／全'+all.length+'件';return}
-  if(d.search==='scenes'){SEL.sceneQuery=t.value;const list=document.querySelector('.scene-list');if(list)list.innerHTML=sceneNavListHTML();const q=SEL.sceneQuery.trim().toLocaleLowerCase(),count=document.querySelector('.search-count');if(count)count.textContent='該当：'+S.scenes.filter(s=>(SEL.scenePart===''||String(scenePartOf(s))===SEL.scenePart)&&(!q||[s.title,s.event,s.place].some(v=>String(v||'').toLocaleLowerCase().includes(q)))).length+'件／全'+S.scenes.length+'件';return}
-  if(d.search==='memo'){MEMO_UI.query=t.value;memoRefreshList();return}
+  if (d.search) return searchTab(d.search,t.value);
   if(d.rel!==undefined&&d.rfield){const rel=(S.relationships||[]).find(item=>item.id===d.rel);if(!rel)return;let target=rel;if(d.rt!==undefined){rel.turns=rel.turns||[];target=rel.turns[+d.rt]}else if(d.rdir&&d.rdir.indexOf('turn')!==0){rel.directions=rel.directions||{};target=rel.directions[d.rdir]||(rel.directions[d.rdir]={})}if(d.rfield==='tagsText'&&d.rt!==undefined)target.tags=t.value.split(/[、,]/).map(tag=>tag.trim()).filter(Boolean);target[d.rfield]=t.value;save();return}
   if(d.relCustom!==undefined){const rel=(S.relationships||[]).find(item=>item.id===d.relCustom);if(rel){rel.customTags=t.value.split(/[、,]/).map(tag=>tag.trim()).filter(Boolean);save()}return}
   if(d.w||t.id==='shsel'||t.id==='cgnew'||d.ws!==undefined||d.nk!==undefined||d.cp!==undefined||(t.id&&t.id.indexOf('fs')===0)||d.exo!==undefined)return;
   if(d.imgtitle!==undefined){const owner=tgt(d.t);if(owner){owner.imgTitles=owner.imgTitles||{};if(t.value.trim())owner.imgTitles[d.imgtitle]=t.value;else delete owner.imgTitles[d.imgtitle];save()}return}
   if(d.cf!==undefined){const q=t.value.trim();t.closest('.menu').querySelectorAll('.mi').forEach(el=>{el.hidden=!!q&&!el.textContent.includes(q)});return}
-  if(d.ft!==undefined){const f=(S.fs||[]).find(x=>x.id===d.ft);if(f){f.title=t.value;save();const sl=document.querySelector('.side .list');if(sl&&tab==='fs')sl.innerHTML=fsList()}return}
+  if(d.ft!==undefined){const f=(S.fs||[]).find(x=>x.id===d.ft);if(f){f.title=t.value;save();const sl=document.querySelector('.side .list');if(sl&&tab==="fs"){sl.innerHTML=fsList();updateSearchCount()}}return}
   if(d.fn!==undefined){const f=(S.fs||[]).find(x=>x.id===d.fn);if(f){f.note=t.value;save()}return}
   if(memoHandleInput(d,t))return;
   if(d.aim!==undefined){const [si,cid]=d.aim.split('.'),sc=S.scenes[+si];if(sc){(sc.aims=sc.aims||{})[cid]=t.value;save()}return}
@@ -1689,7 +1696,14 @@ document.addEventListener('click',async e=>{if(e.relationHandled)return;document
   if(act==='fsunlink'){const f=(S.fs||[]).find(x=>x.id===b.dataset.fid),k=b.dataset.k;if(f){f[k]=(f[k]||[]).filter(x=>x!==b.dataset.sid);save();const y=window.scrollY;render();window.scrollTo(0,y)}return}
   if(act==='fsplant'||act==='fspay'){const s=S.scenes[i],el=document.getElementById('fs-sel-'+i),f=(S.fs||[]).find(x=>x.id===(el&&el.value)),k=act==='fsplant'?'plant':'pay';if(s&&f){f[k]=f[k]||[];if(!f[k].includes(s.id))f[k].push(s.id);save();const y=window.scrollY;render();window.scrollTo(0,y)}return}
   if(act==='fsnew1'){const s=S.scenes[i],el=document.getElementById('fs-new-'+i),n=el?el.value.trim():'';if(!s||!n)return;S.fs=S.fs||[];S.fs.push({id:uid(),title:n,note:'',plant:[s.id],pay:[]});save();const y=window.scrollY;render();window.scrollTo(0,y);return}
-  if(act==='pickw'){SEL.w=b.dataset.id;render();const dt=document.querySelector('.detail');if(dt&&window.innerWidth<640)dt.scrollIntoView({behavior:'smooth',block:'start'});else window.scrollTo(0,y0);return}
+  if(act==="pickw"){
+    SEL.w = b.dataset.id;
+    const scene = S.scenes.find(s => s.id === SEL.w);
+    const hit = findTerms([scene.text],parseSearch(extraQueries.write))?.[0];
+    if (hit) writeReading = false;
+    render();
+    if (hit) return selectPassage(hit);
+    const dt=document.querySelector('.detail');if(dt&&window.innerWidth<640)dt.scrollIntoView({behavior:'smooth',block:'start'});else window.scrollTo(0,y0);return}
   if(act==='scenePick'){SEL.scene=b.dataset.id;render();const detail=document.querySelector('.scene-detail');if(detail&&window.innerWidth<640)detail.scrollIntoView({behavior:'smooth',block:'start'});return}
   if(act==='sceneToggle'){const kind=b.dataset.branch,id=b.dataset.id;SEL.scene=id;sceneTreeOpen[kind][id]=!isSceneBranchOpen(kind,id);render();return}
   if(act==='sceneUnassignedToggle'){sceneTreeOpen.unassigned=!sceneTreeOpen.unassigned;refreshSceneNav();return}
@@ -1758,6 +1772,7 @@ async function init(){let d=null,wl=null;try{wl=await kvGet('WL')}catch(e){}if(w
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}
 </script>
 <script src="notebook.js"></script>
+<script src="search.js"></script>
 <script>init();</script>
 </body>
 </html>

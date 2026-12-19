@@ -43,74 +43,6 @@ function conflictMsg(id) {
 }
 
 
-/** 名前や本文を文字列として表示し、検索語をHTMLとして解釈させません。 */
-function showMatches() {
-  const query = byId("find-word").value.trim().toLocaleLowerCase();
-  const list = byId("matches");
-  list.replaceChildren();
-  if (!query) return;
-  const full = byId("find-full").checked;
-  const labelsById = labels();
-  let count = 0;
-
-  /** 見つかった項目ごとに、詳細を開くボタンを作ります。 */
-  function add(kind, title, fields, page, select) {
-    const values = [title, ...(full || page === "write" ? fields : [])];
-    const hit = values.find(v => typeof v === "string" && v.toLocaleLowerCase().includes(query));
-    if (!hit) return;
-    const offset = hit.toLocaleLowerCase().indexOf(query);
-    const button = document.createElement("button");
-    button.className = "li";
-    button.textContent = kind + "　" + (title || "（無題）") +
-      (hit === title ? "" : "　" + hit.slice(Math.max(0, offset - 14), offset + query.length + 22));
-    button.onclick = () => {
-      byId("finder").close();
-      select();
-      tab = page;
-      render();
-      const editor = document.querySelector(".write-editor");
-      if (editor) {
-        editor.focus();
-        editor.setSelectionRange(offset, offset + query.length);
-      }
-      (editor || document.querySelector(".detail, .scene-detail, .memo-detail") || byId("main")).scrollIntoView({block:"center"});
-    };
-    list.append(button);
-    count++;
-  }
-
-  S.chars.forEach((c, i) => add("人物", c.name, [
-    ...Object.entries(c).filter(([k]) => !["id","sid"].includes(k)).map(([,v]) => v),
-    ...(c.extra || []).flatMap(x => [x.k, x.v])
-  ], "chars", () => {
-    charQuery = "";
-    Object.assign(SEL, {chars:i, cg:-1, relationship:null});
-  }));
-  for (const sc of ["w","s"]) {
-    if (sc === "s" && !SRD) continue;
-    R(sc).forEach((g, gi) => g.items.forEach((item, ii) =>
-      add(sc === "s" ? "共有資料" : "資料", item.title, [item.body, ...(item.texts || []).flatMap(x => [x.k,x.v])], "refs", () => {
-        refQuery = "";
-        SEL.r = {sc, gi, ii};
-      })));
-  }
-  memoList().forEach(m => add("メモ", memoTitleOf(m), [m.body, ...(m.tags || [])], "memo", () =>
-    Object.assign(MEMO_UI, {query:"", filterTags:[], selectedId:m.id})));
-  S.scenes.forEach(s => add("箱書き", s.title, [s.event,s.place,s.memo,s.role,s.time], "scenes", () =>
-    Object.assign(SEL, {scene:s.id, scenePart:"", sceneQuery:""})));
-  smallsInOrder().forEach(s => {
-    if (s.text?.toLocaleLowerCase().includes(query)) {
-      add("本文", "", [s.text], "write", () => {
-        SEL.w = s.id;
-        writeReading = false;
-      });
-      list.lastChild.textContent = list.lastChild.textContent.replace("（無題）", () => [labelsById[s.id] || "小箱", s.title].filter(Boolean).join(" "));
-    }
-  });
-  list.prepend("該当 " + count + " 件");
-}
-
-
 /** 小箱の並び順を一覧と共通にし、両端では移動を無効にします。 */
 function writingControls(items, current) {
   const n = items.findIndex(s => s.id === current);
@@ -321,12 +253,6 @@ byId("state").onclick = () => {
   render();
   window.scrollTo(0,0);
 };
-byId("find-open").onclick = () => {
-  showMatches();
-  byId("finder").showModal();
-  byId("find-word").focus();
-};
-byId("finder").oninput = showMatches;
 document.addEventListener("click", event => {
   const button = event.target.closest("button");
   if (!button) return;
