@@ -1956,3 +1956,41 @@ details.aimsd > summary {
     min-width: 28px;
   }
 }
+
+/* 画面をスクロールしても検索と保存状況を確認できるようにします。 */
+.quick {
+  position: sticky;
+  top: 0;
+  z-index: 35;
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 0;
+  background: var(--bg);
+}
+
+.quick button { font-size: clamp(11px, 3.3vw, 14px); padding: 7px 9px; }
+.wrap .write-toolbar { top: 50px; }
+.wrap .side { top: 54px; }
+html { scroll-padding-top: 56px; }
+dialog {
+  width: min(92vw, 620px);
+  max-height: 85dvh;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--surface);
+}
+dialog::backdrop { background: rgb(0 0 0 / 40%); }
+#find-word { margin: 14px 0; width: 100%; }
+#find-full { width: auto; }
+#matches { display: grid; gap: 6px; max-height: 52dvh; overflow: auto; margin-top: 12px; }
+#matches button { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+#choices button { margin: 4px; }
+.focused .wrap > :is(.wbar,.title,#tabs,#sync),
+.focused #main > :not(.ms2),
+.focused .ms2 .side,
+.focused .detail .card > :is(.ctx,.f,.bar:first-child) { display: none; }
+.focused .ms2 { display: block; max-width: 800px; margin: auto; }
+.focused .write-editor { min-height: 64dvh; }
+

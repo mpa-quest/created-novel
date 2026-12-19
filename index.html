@@ -12,6 +12,15 @@
 </head>
 <body>
 <div class="wrap">
+  <div class="quick"><button id="find-open">作品内検索</button><button class="sec" id="state">読み込み中</button></div>
+  <dialog id="finder">
+    <form method="dialog" class="bar sb"><b>作品内検索</b><button>閉じる</button></form>
+    <input id="find-word" type="search" placeholder="人物・資料・メモ・箱書き・本文" aria-label="検索語">
+    <label><input type="checkbox" id="find-full" checked> 設定やメモの内容も検索</label>
+    <div id="matches" aria-live="polite"></div>
+  </dialog>
+  <dialog id="resolution"><form method="dialog" class="bar sb"><b>同期の競合</b><button>閉じる</button></form><div id="choices"></div></dialog>
+  <dialog id="archive-progress" oncancel="event.preventDefault()">全作品のデータを処理しています…</dialog>
   <div class="wbar" id="wbar"></div>
   <input class="title" data-p="title" placeholder="作品のタイトル" aria-label="作品のタイトル">
   <div id="sync" class="sync" aria-live="polite"></div>
@@ -35,8 +44,8 @@ const kvDel=async k=>{const d=await idb();return new Promise((res,rej)=>{const t
 const warn=on=>{const w=document.getElementById('warn');if(w)w.hidden=!on};
 const defaultWL=()=>({cur:'main',list:[{id:'main',name:''}],series:[]});
 let WL=defaultWL();
-const persist=()=>{kvSet('S:'+WL.cur,S).then(()=>warn(false)).catch(()=>warn(true))};
-const persistWL=()=>{kvSet('WL',WL).catch(()=>warn(true))};
+const persist = () => storeLocal("S:" + WL.cur, S);
+const persistWL = () => storeLocal("WL", WL);
 const SK='sousaku-sync-v1',ST={cfg:null,srv:{},remote:{},local:{},docs:{},dirty:{},up:{},nk:false,del:[]};
 try{Object.assign(ST,JSON.parse(localStorage.getItem(SK)||'{}'))}catch(e){}
 if(typeof ST.srv!=='object'||ST.srv===null)ST.srv={main:ST.srv||0};
@@ -66,6 +75,7 @@ const queued = new Map();
 
 /** 同期開始からの秒数と、別に進む参照用文書の状態を表示します。 */
 function displaySync() {
+  updateIndicator();
   const elapsed = started ? "（" + Math.floor((Date.now() - started) / 1000) + "秒）" : "";
   const docs = docWaits.get(WL.cur)?.message ||
     (pendingDocs.has(WL.cur) ? "・参照用文書を更新中" : docWarnings.get(WL.cur) || "");
@@ -262,7 +272,7 @@ function syncLabel(id) {
 const touch=id=>{if(ST.cfg){edits.set(id,(edits.get(id)||0)+1);ST.dirty[id]=true;stSave();clearTimeout(pt);pt=setTimeout(syncDirty,3000)}};
 let pst=null;
 const flushPersist=()=>{if(pst){clearTimeout(pst);pst=null;persist()}};
-const save=()=>{stampLocal(WL.cur);if(!pst)pst=setTimeout(()=>{pst=null;persist()},400);touch(WL.cur);return true};
+const save=()=>{stampLocal(WL.cur);if(!pst)pst=setTimeout(()=>{pst=null;persist()},400);touch(WL.cur);updateIndicator();return true};
 const saveWL=()=>{persistWL();touch('index')};
 
 
@@ -303,7 +313,7 @@ const call = async (o, timeout = 0) => {
 
 const getData=async id=>id==='index'?{list:WL.list,series:WL.series}:id===WL.cur?S:id.startsWith('sr')?(id===curSid()?SRD:await kvGet('SR:'+id)):await kvGet('S:'+id);
 const wname=id=>{const w=WL.list.find(x=>x.id===id);return (w&&w.name)||'（無題）'};
-const conflictMsg=id=>'競合：'+(id==='index'?'作品一覧':'「'+wname(id)+'」')+'は別の端末でも更新されています。「保存」タブで選んでください';
+
 
 
 /** 送信後に加えられた編集は、次の同期対象として残します。 */
@@ -322,6 +332,7 @@ const push = async (id, force) => {
     const r = await call({ id, op: "put", data, deferDoc: true, base: force ? -1 : (ST.srv[id] || 0) });
     if (r.ok) {
       updateDocs(id, r);
+      conflicts.delete(id);
       ST.srv[id] = r.updated;
       ST.remote[id] = r.updated;
       if (r.docUrl) ST.docs[id] = r.docUrl;
@@ -331,7 +342,7 @@ const push = async (id, force) => {
       setStat(r.docError ? "同期済み（参照用文書の更新に失敗）" : "同期済み");
     } else if (r.error === "conflict") {
   const latest=await call({id,op:'get'}),localData=await getData(id);
-  if(latest.ok&&latest.data&&JSON.stringify(localData)===JSON.stringify(latest.data)){ST.srv[id]=latest.updated;ST.remote[id]=latest.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
+  if(latest.ok&&latest.data&&JSON.stringify(localData)===JSON.stringify(latest.data)){ST.srv[id]=latest.updated;ST.remote[id]=latest.updated;conflicts.delete(id);ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
   else setStat(conflictMsg(id))
 }else setStat('同期エラー：'+r.error)}catch(e){setStat('オフライン（あとで同期します）')}};
 
@@ -363,6 +374,7 @@ const applyDoc=async(id,data)=>{
 
 /** 前回の更新時刻を送り、変更があるときだけ本文を受け取ります。 */
 const pullDoc = async (id, force) => {
+  const revision = edits.get(id);
   if (!ST.cfg) return;
   try {
     setStat(syncLabel(id) + (force ? "を受信中" : "の更新を確認中"));
@@ -386,12 +398,13 @@ const pullDoc = async (id, force) => {
     updateDocs(id, r);
     setStat(syncLabel(id) + "を端末に反映中");
     if(r.docUrl){ST.docs[id]=r.docUrl;stSave();refreshAutoDocLink()}
-  if(!r.data){await push(id,!!force);return}
+  if(!r.data){if(force)return setStat("受信できるデータがありません");await push(id,false);return}
   const dirty=ST.dirty[id]||((ST.srv[id]||0)===0&&await localHas(id));
-  if(force||(!dirty&&r.updated>(ST.srv[id]||0))){await applyDoc(id,r.data);ST.srv[id]=r.updated;ST.remote[id]=r.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
+  if(force && revision !== edits.get(id)) return setStat(conflictMsg(id));
+  if(force||(!dirty&&r.updated>(ST.srv[id]||0))){await applyDoc(id,r.data);ST.srv[id]=r.updated;ST.remote[id]=r.updated;conflicts.delete(id);ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
   else if(dirty&&r.updated!==(ST.srv[id]||0)){
     const localData=await getData(id);
-    if(JSON.stringify(localData)===JSON.stringify(r.data)){ST.srv[id]=r.updated;ST.remote[id]=r.updated;ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
+    if(JSON.stringify(localData)===JSON.stringify(r.data)){ST.srv[id]=r.updated;ST.remote[id]=r.updated;conflicts.delete(id);ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
     else setStat(conflictMsg(id))
   }
   else if(dirty)await push(id);
@@ -495,23 +508,23 @@ const scrollToRelationship=relationshipId=>{
   const end=Math.max(0,window.scrollY+target.getBoundingClientRect().top-offset);
   window.scrollTo({top:end,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 };
-const SEL={chars:0,cg:-1,w:null,f:null,scene:null,scenePart:'',relationship:null,relationshipFolds:{},r:{sc:'w',gi:0,ii:-1}};
+const SEL={chars:0,cg:-1,w:null,f:null,scene:null,scenePart:'',sceneQuery:'',relationship:null,relationshipFolds:{},r:{sc:'w',gi:0,ii:-1}};
 const characterSceneFolds=Object.create(null);
 let writeReading=false;
 const selChar=()=>{const n=S.chars.length;if(SEL.chars>=n)SEL.chars=n-1;if(SEL.chars<0)SEL.chars=0;return SEL.chars};
-const cgOpen={},refOpen={};let NEWGRP='';
+const cgOpen={},refOpen={};let NEWGRP='',charQuery='',refQuery='';
 const cgSel=()=>{const g=S.cg||[];return SEL.cg>=0&&SEL.cg<g.length?SEL.cg:-1};
 const grpSel=(c,i)=>RO?((S.cg&&S.cg.length)?roBox('区分',c.grp||'未分類'):''):(S.cg&&S.cg.length)?`<label class="f"><span>区分</span><select data-a="chars" data-i="${i}" data-k="grp"><option value="">未分類</option>${S.cg.map(n=>`<option value="${esc(n)}" ${c.grp===n?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`:'';
 const cgDetail=()=>{const gi=cgSel();if(gi<0)return '';if(RO){const n=S.cg[gi];return `<section class="card"><div class="bar sb"><b>区分</b></div>${roBox('区分名',n)}<p class="hint">この区分の人物：${S.chars.filter(x=>(x.grp||'')===n).length}人</p></section>`}const G=S.cg,n=G[gi],cnt=S.chars.filter(x=>(x.grp||'')===n).length;return `<section class="card"><div class="bar sb"><b>区分</b><button data-act="cgup" data-g="${gi}" ${gi===0?'disabled':''}>↑</button><button data-act="cgdown" data-g="${gi}" ${gi===G.length-1?'disabled':''}>↓</button><button data-act="cgdel" data-g="${gi}">区分を削除</button></div><label class="f"><span>区分名</span><input data-cgn="${gi}" value="${esc(n)}"></label><p class="hint">この区分の人物：${cnt}人。区分を削除すると、人物は「未分類」に移ります。</p></section>`};
-const charList=()=>{const i=selChar(),G=S.cg||[],g=cgSel();
+const charList=()=>{const i=selChar(),G=S.cg||[],g=cgSel(),q=charQuery.trim().toLocaleLowerCase();
   const row=(x,k,sub)=>`<button class="li${sub?' sub':''}${k===i&&g<0?' on':''}" data-act="pick" data-t="chars" data-i="${k}">${esc(x.name)||'人物 '+(k+1)}${linked(x)?'<span class="badge">共有</span>':''}${cntBadge(x)}</button>`;
-  const all=S.chars.map((x,k)=>({x,k}));
-  if(!G.length)return all.map(o=>row(o.x,o.k,false)).join('')||'<p class="mut">まだ人物がいません</p>';
+  const all=S.chars.map((x,k)=>({x,k})).filter(o=>!q||String(o.x.name||'').toLocaleLowerCase().includes(q));
+  if(!G.length)return all.map(o=>row(o.x,o.k,false)).join('')||(S.chars.length?'<p class="mut">条件に合う項目がありません</p>':'<p class="mut">まだ人物がいません</p>');
   let h=G.map((n,gi)=>{const m=all.filter(o=>(o.x.grp||'')===n);return `<div class="gh"><button class="li lh${gi===g?' on':''}" data-act="pick" data-t="cg" data-g="${gi}">${esc(n)}（${m.length}）</button><button class="tg" data-act="cgtog" data-g="${gi}" aria-label="開閉">${cgOpen[n]===false?'▸':'▾'}</button></div>`+(cgOpen[n]===false?'':m.map(o=>row(o.x,o.k,true)).join(''))}).join('');
   const un=all.filter(o=>!G.includes(o.x.grp||''));
   if(un.length)h+=`<div class="lh2">未分類（${un.length}）</div>`+un.map(o=>row(o.x,o.k,true)).join('');
-  return h||'<p class="mut">まだ人物がいません</p>'};
-const charsHead=()=>`<p class="hint">人物ごとの設定を残します。左の一覧から選ぶと、右に詳細が表示されます。</p><div class="ms2"><div class="side"><div class="list">${charList()}</div>${RO?'':`<button class="add sm" data-act="add" data-k="chars">＋ 人物を追加</button>${shAddUI()}<div class="wbar"><input id="cgnew" placeholder="新しい区分名" aria-label="新しい区分名"><button class="sec" data-act="cgadd">＋ 区分を追加</button></div>`}</div><div class="detail">${cgDetail()}`;
+  return h||'<p class="mut">条件に合う項目がありません</p>'};
+const charsHead=()=>`<p class="hint">人物ごとの設定を残します。左の一覧から選ぶと、右に詳細が表示されます。</p><div class="ms2"><div class="side"><label class="f search-box"><span>人物を検索</span><input type="search" data-search="chars" value="${esc(charQuery)}" placeholder="名前"></label><p class="hint search-count">該当：${S.chars.filter(c=>!charQuery.trim()||String(c.name||'').toLocaleLowerCase().includes(charQuery.trim().toLocaleLowerCase())).length}件／全${S.chars.length}件</p><div class="list">${charList()}</div>${RO?'':`<button class="add sm" data-act="add" data-k="chars">＋ 人物を追加</button>${shAddUI()}<div class="wbar"><input id="cgnew" placeholder="新しい区分名" aria-label="新しい区分名"><button class="sec" data-act="cgadd">＋ 区分を追加</button></div>`}</div><div class="detail">${cgDetail()}`;
 /**
  * 人物に紐づく関係性を、関係一覧・詳細・転機として表示します。
  * 関係の向きは人物IDで保持し、どちらの人物から開いても同じ一件を編集します。
@@ -541,14 +554,14 @@ const relationView=(c,i)=>{
   return `<section class="card relation-card"><div class="bar sb"><b>人物関係（${related.length}）</b></div><p class="hint">同じ作品内の人物を結び、双方の認識や物語中の変化を記録します。</p>${RO?'':available.length?`<div class="xh"><select id="rel-target-${i}" aria-label="関係を追加する相手">${options}</select><button class="sec" data-act="reladd" data-i="${i}">関係を追加</button></div>`:'<p class="hint">関係を登録するには、ほかの人物を追加してください。</p>'}<div class="relation-list">${rows}</div>${detail}</section>`;
 };
 const refSel=()=>{const G=[...S.refs.map((g,gi)=>({g,sc:'w',gi})),...(SRD?SRD.refs.map((g,gi)=>({g,sc:'s',gi})):[])];let cur=G.find(x=>x.sc===SEL.r.sc&&x.gi===SEL.r.gi);if(!cur&&G.length){cur=G[0];SEL.r={sc:cur.sc,gi:cur.gi,ii:-1}}const ii=cur&&SEL.r.ii>=0&&SEL.r.ii<(cur.g.items||[]).length?SEL.r.ii:-1;return {G,cur,ii}};
-const refSide=()=>{const {G,cur,ii}=refSel();return G.map(({g,sc,gi})=>{const on=cur&&cur.sc===sc&&cur.gi===gi,key=sc+":"+g.id,open=refOpen[key]!==false,items=g.items||[];return `<div class="gh"><button class="li lh${on&&ii===-1?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}">${esc(g.name)||'（区分名なし）'}（${items.length}）${sc==='s'?'<span class="badge">共有</span>':''}</button><button class="tg" data-act="reftog" data-s="${sc}" data-g="${gi}" aria-label="区分を${open?'閉じる':'開く'}" aria-expanded="${open}">${open?'▾':'▸'}</button></div>`+(open?items.map((it,k)=>{const hName=S.chars.filter(c=>(c.keyItems||[]).includes(it.id)).map(c=>c.name||"名前なし").join("、");return `<button class="li sub${on&&ii===k?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}" data-j="${k}"><span class="lt">${esc(it.title)||'資料 '+(k+1)}</span>${hName?`<span class="badge">${esc(hName)}</span>`:''}</button>`}).join(''):'')}).join('')||'<p class="mut">まだ区分がありません</p>'};
+const refSide=()=>{const {G,cur,ii}=refSel(),q=refQuery.trim().toLocaleLowerCase();return G.map(({g,sc,gi})=>{const on=cur&&cur.sc===sc&&cur.gi===gi,key=sc+":"+g.id,open=refOpen[key]!==false,items=(g.items||[]).map((it,k)=>({it,k})).filter(x=>!q||String(x.it.title||'').toLocaleLowerCase().includes(q));if(q&&!items.length)return '';return `<div class="gh"><button class="li lh${on&&ii===-1?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}">${esc(g.name)||'（区分名なし）'}（${q?items.length:(g.items||[]).length}）${sc==='s'?'<span class="badge">共有</span>':''}</button><button class="tg" data-act="reftog" data-s="${sc}" data-g="${gi}" aria-label="区分を${open?'閉じる':'開く'}" aria-expanded="${open}">${open?'▾':'▸'}</button></div>`+(open?items.map(({it,k})=>{const hName=S.chars.filter(c=>(c.keyItems||[]).includes(it.id)).map(c=>c.name||"名前なし").join("、");return `<button class="li sub${on&&ii===k?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}" data-j="${k}"><span class="lt">${esc(it.title)||'資料 '+(k+1)}</span>${hName?`<span class="badge">${esc(hName)}</span>`:''}</button>`}).join(''):'')}).join('')||(q?'<p class="mut">条件に合う項目がありません</p>':'<p class="mut">まだ区分がありません</p>')};
 const refreshList=()=>{const sl=document.querySelector('.side .list');if(!sl)return;if(tab==='chars')sl.innerHTML=charList();else if(tab==='refs')sl.innerHTML=refSide()};
 let SRD=null;
 const SF0=['sex','numer','bday','blood','past'];
 const normSR=d=>{const r=Object.assign({sharedFields:SF0.slice(),chars:[],refs:[]},d||{});migRefs(r.refs);return r;};
 const curSid=()=>{const w=WL.list.find(x=>x.id===WL.cur);return (w&&w.sid)||null};
 const loadSR=async()=>{const sid=curSid();SRD=null;if(!sid)return false;let d=null;try{d=await kvGet('SR:'+sid)}catch(e){}SRD=normSR(d);return !!d};
-const persistSR=()=>{const sid=curSid();if(SRD&&sid)kvSet('SR:'+sid,SRD).catch(()=>warn(true))};
+const persistSR = () => { const sid = curSid(); if (SRD && sid) storeLocal("SR:" + sid, SRD); };
 const saveSR=()=>{persistSR();const sid=curSid();if(sid)touch(sid)};
 const linked=c=>!!(c.sid&&SRD&&SRD.chars.some(x=>x.id===c.sid));
 const isSh=(c,k)=>linked(c)&&SRD.sharedFields.includes(k);
@@ -782,7 +795,8 @@ const emoGraph=()=>{const L=smallsInOrder(),LB=labels(),n=L.length;if(!n)return 
  */
 const MEMO_UI = {
   selectedId: "",
-  filterTags: []
+  filterTags: [],
+  query: ""
 };
 
 
@@ -932,8 +946,11 @@ function memoAllTags() {
  */
 function memoVisible() {
   const selected = MEMO_UI.filterTags;
+  const query = MEMO_UI.query.trim().toLocaleLowerCase();
   return memoList().filter(function (memo) {
-    return selected.every(function (tag) {
+    const matchesQuery = !query || String(memo.title || "").toLocaleLowerCase().includes(query)
+      || String(memo.body || "").toLocaleLowerCase().includes(query);
+    return matchesQuery && selected.every(function (tag) {
       return (memo.tags || []).includes(tag);
     });
   });
@@ -1091,6 +1108,7 @@ function memoView() {
   return "<p class=\"hint\">世界観、取材メモ、思いついたことなどを、自由に書きとめます。タグをつけると、あとから絞り込めます。</p>"
     + "<div class=\"ms2\"><div class=\"side\">"
     + (RO ? "" : "<button class=\"add sm\" data-act=\"memoAdd\">＋ メモを追加</button>")
+    + "<label class=\"f search-box\"><span>メモを検索</span><input type=\"search\" data-search=\"memo\" value=\"" + esc(MEMO_UI.query) + "\" placeholder=\"タイトル・本文\"></label>"
     + memoTagBarHtml()
     + "<p class=\"hint\" id=\"memo-count-text\">" + countText + "</p>"
     + "<div class=\"list\">" + memoListHtml() + "</div>"
@@ -1114,7 +1132,7 @@ function memoRefreshList() {
   const countText = document.getElementById("memo-count-text");
   if (countText) {
     const total = memoList().length;
-    countText.textContent = MEMO_UI.filterTags.length > 0
+    countText.textContent = MEMO_UI.filterTags.length > 0 || MEMO_UI.query.trim()
       ? "該当：" + memoVisible().length + "件（全" + total + "件）"
       : "全" + total + "件";
   }
@@ -1395,27 +1413,29 @@ const sceneNavRow=(s,depth,LB,open=false)=>{
   return `<button type="button" class="li scene-li scene-depth-${depth}${s.id===SEL.scene?' on':''}" data-act="${expandable?'sceneToggle':'scenePick'}" data-id="${esc(s.id)}" ${expandable?`data-branch="${kind}" aria-expanded="${open}"`:''}><span class="scene-arrow${expandable?'':' scene-arrow-empty'}" aria-hidden="true">${expandable?(open?'▼':'▶'):''}</span><span class="lt">${esc(title)}</span></button>`;
 };
 function sceneNavListHTML(){
-  const M=METHODS[S.method||'kisho'],D=treeD(),LB=labels(),filter=SEL.scenePart;
-  const matches=s=>filter===''||String(scenePartOf(s))===filter;
+  const M=METHODS[S.method||'kisho'],D=treeD(),LB=labels(),filter=SEL.scenePart,q=SEL.sceneQuery.trim().toLocaleLowerCase();
+  const matches=s=>(filter===''||String(scenePartOf(s))===filter)&&(!q||[s.title,s.event,s.place].some(v=>String(v||'').toLocaleLowerCase().includes(q)));
   let html='';
   M.p.forEach((part,pi)=>{
     if(filter!==''&&filter!==String(pi))return;
-    const nodes=D.nodes.filter(n=>bigPart(n.s)===pi);
+    const nodes=D.nodes.filter(n=>bigPart(n.s)===pi&&(matches(n.s)||n.mid.some(m=>matches(m.s)||m.small.some(matches))||n.direct.some(matches)));
     if(!nodes.length&&RO)return;
     html+=`<div class="scene-group-title"><b>${esc(part)}</b><span>${esc(M.s[pi])}</span>${RO?'':`<button class="sec sm" data-act="addbig" data-part="${pi}">＋ 大箱</button>`}</div>`;
     nodes.forEach(n=>{
       const bigOpen=isSceneBranchOpen('big',n.s.id);
+      const bigMatch=matches(n.s);
       html+=sceneNavRow(n.s,0,LB,bigOpen);
-      if(bigOpen){
+      if(bigOpen||q){
         n.mid.forEach(m=>{
+          if(!bigMatch&&!matches(m.s)&&!m.small.some(matches))return;
           const midOpen=isSceneBranchOpen('mid',m.s.id);
           html+=sceneNavRow(m.s,1,LB,midOpen);
-          if(midOpen){
-            m.small.forEach(s=>{html+=sceneNavRow(s,2,LB)});
+          if(midOpen||q){
+            m.small.filter(s=>!q||matches(s)).forEach(s=>{html+=sceneNavRow(s,2,LB)});
             if(!RO)html+=`<button type="button" class="scene-add-child scene-depth-2" data-act="addchild" data-pid="${m.s.id}" data-lv="3">＋ 小箱</button>`;
           }
         });
-        n.direct.forEach(s=>{html+=sceneNavRow(s,2,LB)});
+        n.direct.filter(s=>!q||matches(s)).forEach(s=>{html+=sceneNavRow(s,2,LB)});
         if(!RO)html+=`<button type="button" class="scene-add-child scene-depth-1" data-act="addchild" data-pid="${n.s.id}" data-lv="2">＋ 中箱</button>`;
       }
     });
@@ -1424,11 +1444,11 @@ function sceneNavListHTML(){
     const unassignedCount=D.oMid.length+D.oSmall.length;
     html+=`<button type="button" class="scene-unassigned" data-act="sceneUnassignedToggle" aria-expanded="${sceneTreeOpen.unassigned}"><span class="scene-arrow" aria-hidden="true">${sceneTreeOpen.unassigned?'▼':'▶'}</span><b>未所属（${unassignedCount}件）</b></button>`;
     if(sceneTreeOpen.unassigned){
-      D.oMid.forEach(m=>{const midOpen=isSceneBranchOpen('mid',m.s.id);html+=sceneNavRow(m.s,1,LB,midOpen);if(midOpen){m.small.forEach(s=>{html+=sceneNavRow(s,2,LB)});if(!RO)html+=`<button type="button" class="scene-add-child scene-depth-2" data-act="addchild" data-pid="${m.s.id}" data-lv="3">＋ 小箱</button>`}});
-      D.oSmall.forEach(s=>{html+=sceneNavRow(s,1,LB)});
+      D.oMid.filter(m=>!q||matches(m.s)||m.small.some(matches)).forEach(m=>{const midOpen=isSceneBranchOpen('mid',m.s.id);html+=sceneNavRow(m.s,1,LB,midOpen);if(midOpen||q){m.small.filter(s=>!q||matches(s)).forEach(s=>{html+=sceneNavRow(s,2,LB)});if(!RO&&!q)html+=`<button type="button" class="scene-add-child scene-depth-2" data-act="addchild" data-pid="${m.s.id}" data-lv="3">＋ 小箱</button>`}});
+      D.oSmall.filter(s=>!q||matches(s)).forEach(s=>{html+=sceneNavRow(s,1,LB)});
     }
   }
-  return html||'<p class="mut">この構成には箱書きがありません</p>';
+  return html||`<p class="mut">${q?'条件に合う項目がありません':'この構成には箱書きがありません'}</p>`;
 }
 function refreshSceneNav(){const list=document.querySelector('.scene-list');if(list&&tab==='scenes')list.innerHTML=sceneNavListHTML()}
 function sceneDetailHTML(s){
@@ -1447,7 +1467,8 @@ function sceneView(){
   const visible=S.scenes.filter(s=>SEL.scenePart===''||String(scenePartOf(s))===SEL.scenePart);
   if(!visible.some(s=>s.id===SEL.scene))SEL.scene=visible.length?visible[0].id:null;
   const selected=S.scenes.find(s=>s.id===SEL.scene)||null;
-  return `${msel()}<p class="hint">左で箱書きを選ぶと、右に詳細を表示します。構成を絞り込んで、箱の一覧を見やすくできます。</p><div class="ms2 scene-layout"><aside class="side scene-side"><label class="f"><span>構成で絞り込む</span><select id="scene-part-filter" data-scene-filter="1">${options}</select></label><div class="scene-tree-actions"><button type="button" class="sec sm" data-act="sceneExpandAll">すべて展開</button><button type="button" class="sec sm" data-act="sceneCollapseAll">すべて閉じる</button></div><div class="list scene-list">${sceneNavListHTML()}</div></aside><div class="detail scene-detail">${sceneDetailHTML(selected)}</div></div>`;
+  const sceneMatches=S.scenes.filter(s=>(SEL.scenePart===''||String(scenePartOf(s))===SEL.scenePart)&&(!SEL.sceneQuery.trim()||[s.title,s.event,s.place].some(v=>String(v||'').toLocaleLowerCase().includes(SEL.sceneQuery.trim().toLocaleLowerCase())))).length;
+  return `${msel()}<p class="hint">左で箱書きを選ぶと、右に詳細を表示します。構成を絞り込んで、箱の一覧を見やすくできます。</p><div class="ms2 scene-layout"><aside class="side scene-side"><label class="f"><span>構成で絞り込む</span><select id="scene-part-filter" data-scene-filter="1">${options}</select></label><label class="f search-box"><span>箱書きを検索</span><input type="search" data-search="scenes" value="${esc(SEL.sceneQuery)}" placeholder="タイトル・出来事・場所"></label><p class="hint search-count">該当：${sceneMatches}件／全${S.scenes.length}件</p><div class="scene-tree-actions"><button type="button" class="sec sm" data-act="sceneExpandAll">すべて展開</button><button type="button" class="sec sm" data-act="sceneCollapseAll">すべて閉じる</button></div><div class="list scene-list">${sceneNavListHTML()}</div></aside><div class="detail scene-detail">${sceneDetailHTML(selected)}</div></div>`;
 }
 const tree=()=>{const D=treeD(),w=x=>({s:x,k:x.id}),mk=m=>({s:m.s,k:m.s.id,ch:m.small.map(w)});
   const T=D.nodes.map(n=>{const ch=n.mid.map(mk);if(n.direct.length)ch.push({s:null,k:'v'+n.s.id,ch:n.direct.map(w)});return {s:n.s,k:n.s.id,ch}});
@@ -1522,27 +1543,32 @@ const VIEWS={
       const ctx=`<div class="ctx">${fsRows(s.id)}${s.role?`<div><b>役割</b>${esc(s.role)}</div>`:''}${s.event?`<div><b>出来事</b>${esc(s.event)}</div>`:''}${cs.length?`<div><b>登場</b>${esc(cs.map(c=>c.name||'（名前なし）').join('、'))}</div>`:''}${cs.filter(c=>(s.aims||{})[c.id]).map(c=>`<div><b>${esc(c.name||'人物')}</b>${esc(s.aims[c.id])}</div>`).join('')}</div>`;
       const toolbar=`<div class="write-toolbar" role="toolbar" aria-label="執筆用アクション"><button type="button" class="sec write-tool" data-act="wtool" data-tool="space" aria-label="全角スペースを挿入" title="全角スペースを挿入"><span class="write-icon" aria-hidden="true">↔</span></button><button type="button" class="sec write-tool" data-act="wtool" data-tool="brackets" aria-label="かぎ括弧を挿入" title="かぎ括弧を挿入"><span class="write-icon" aria-hidden="true">「」</span></button><button type="button" class="sec write-tool" data-act="wtool" data-tool="ellipsis" aria-label="三点リーダーを挿入" title="三点リーダーを挿入"><span class="write-icon" aria-hidden="true">…</span></button><button type="button" class="sec write-tool" data-act="wtool" data-tool="dash" aria-label="ダッシュを挿入" title="ダッシュを挿入"><span class="write-icon" aria-hidden="true">—</span></button><button type="button" class="sec write-tool" data-act="wtool" data-tool="ruby" aria-label="選択した文字にルビを付ける" title="選択した文字にルビを付ける"><span class="write-icon write-ruby-icon" aria-hidden="true">文<small>あ</small></span></button></div>`;
       const body=writeReading?`<div class="write-reading" lang="ja">${rubyHtml(s.text)}</div>`:`${toolbar}<textarea class="write-editor" rows="20" data-tx="${s.id}" placeholder="ここに本文を書きます">${esc(s.text||'')}</textarea>`;
-      det=`<section class="card" style="border-left-color:var(--c3)"><div class="bar sb"><b>${esc(LB[s.id])}</b><button data-act="gobox" data-id="${s.id}">箱書きで開く</button></div><label class="f"><span>状態</span><select data-st="${s.id}" ${writeReading?'disabled':''}>${Object.entries(STN).map(([k,v])=>`<option value="${k}" ${(s.status||'')===k?'selected':''}>${v}</option>`).join('')}</select></label>${ctx.includes('<div>')?ctx:''}<div class="write-body"><div class="write-body-head"><b>本文（<span id="wcnt">${fmtN(cc(s))}</span>字）</b></div>${body}</div></section>`}
+      det=`<section class="card" style="border-left-color:var(--c3)"><div class="bar sb"><b>${esc(LB[s.id])}</b><button data-act="gobox" data-id="${s.id}">箱書きで開く</button></div><label class="f"><span>状態</span><select data-st="${s.id}" ${writeReading?'disabled':''}>${Object.entries(STN).map(([k,v])=>`<option value="${k}" ${(s.status||'')===k?'selected':''}>${v}</option>`).join('')}</select></label>${ctx.includes('<div>')?ctx:''}${writingControls(L,cur)}<div class="write-body"><div class="write-body-head"><b>本文（<span id="wcnt">${fmtN(cc(s))}</span>字）</b></div>${body}</div></section>`}
     return `<p class="hint">小箱ごとに本文を書きます。箱書きの順番に、原稿がつながります。</p>${top}<div class="write-modebar"><button class="sec" data-act="wmode" aria-pressed="${writeReading}">${writeReading?'✎ 編集画面':'◉ 閲覧画面'}</button><span class="hint">${writeReading?'ルビを振って表示します。':'編集画面ではルビ記法が表示されます。'}</span></div><div class="ms2"><div class="side"><div class="list">${writeList()}</div></div><div class="detail">${det}</div></div>`},
   refs:()=>{const {cur,ii}=refSel();
     let det=RO?'<div class="empty">資料はまだありません。編集モードにすると、区分を追加できます。</div>':'<div class="empty">左の「＋ 区分を追加」から作りましょう。</div>';
     if(cur){const {g,sc,gi}=cur;
       if(ii===-1)det=RO?`<section class="card"><div class="bar sb"><b>区分</b>${sc==='s'?'<span class="badge">共有</span>':''}</div>${roBox('区分名',g.name)}<p class="hint">資料：${(g.items||[]).length}件</p></section>`:`<section class="card"><div class="bar sb"><b>区分</b>${sc==='s'?'<span class="badge">共有</span>':''}${sc==='w'&&!SRD?'':`<button data-act="gmove" data-s="${sc}" data-i="${gi}">${sc==='s'?'この作品だけにする':'シリーズで共有する'}</button>`}<button data-act="rdel" data-s="${sc}" data-i="${gi}">区分を削除</button></div><label class="f"><span>区分名</span><input data-gn="${sc}.${gi}" value="${esc(g.name)}" placeholder="例：舞台設定"></label><button class="add sm" data-act="radd" data-s="${sc}" data-i="${gi}">＋ 資料を追加</button></section>`;
       else{const it=g.items[ii],r=`data-r="${sc}.${gi}.${ii}"`;if(!Array.isArray(it.texts))it.texts=it.body?[{k:'内容・出典',v:it.body}]:[{k:'',v:''}];const holders=S.chars.filter(c=>(c.keyItems||[]).includes(it.id));const holderNames=holders.map(c=>c.name||"名前なし").join("、");const holderUI=`<div class="f"><span>キーアイテム保持者</span><div class="robox">${esc(holderNames||"未設定")}</div></div>`;const textsUI=RO?((it.texts||[]).filter(x=>x.k||x.v).map(x=>roBox(esc(x.k)||'内容',x.v)).join('')||roBox('内容','（未入力）')):((it.texts||[]).map((x,j)=>`<div class="xf"><div class="xh"><input data-rtx="${sc}.${gi}.${ii}.${j}" data-rtxk="k" value="${esc(x.k)}" placeholder="項目名（例：由来、能力、特徴など）" aria-label="項目名"><button data-act="rtxdel" data-s="${sc}" data-g="${gi}" data-i="${ii}" data-j="${j}">削除</button></div><textarea rows="3" data-rtx="${sc}.${gi}.${ii}.${j}" data-rtxk="v" placeholder="内容を入力" aria-label="内容">${esc(x.v)}</textarea></div>`).join('')+`<button class="add sm" data-act="rtxadd" data-s="${sc}" data-g="${gi}" data-i="${ii}">＋ テキスト欄を追加</button>`);det=`<section class="card"><div class="bar sb"><b>${esc(g.name)||'区分'}｜資料 ${ii+1}</b>${RO?'':`<button data-act="rmove" data-s="${sc}" data-g="${gi}" data-j="${ii}" data-delta="-1" ${ii===0?'disabled':''} aria-label="上へ">↑</button><button data-act="rmove" data-s="${sc}" data-g="${gi}" data-j="${ii}" data-delta="1" ${ii===g.items.length-1?'disabled':''} aria-label="下へ">↓</button><button data-act="ridel" data-s="${sc}" data-i="${gi}" data-j="${ii}">削除</button>`}</div>${ip('タイトル',r+' data-rk="title"',it.title)}${ip('ふりがな',r+' data-rk="ruby"',it.ruby)}${imgs(it,'refs.'+sc+'.'+gi+'.'+ii)}${holderUI}${textsUI}</section>`}}
-    return `<p class="hint">設定資料を区分ごとにためておく場所です。左の一覧から選ぶと、右に詳細が表示されます。${SRD?'「共有」の区分は、同じシリーズの全作品に表示されます。':''}</p><div class="ms2"><div class="side"><div class="list">${refSide()}</div>${RO?'':`<button class="add sm" data-act="gadd" data-s="w">＋ 区分を追加</button>${SRD?'<button class="add sm" data-act="gadd" data-s="s">＋ 共有の区分を追加</button>':''}`}</div><div class="detail">${det}</div></div>`},
+    return `<p class="hint">設定資料を区分ごとにためておく場所です。左の一覧から選ぶと、右に詳細が表示されます。${SRD?'「共有」の区分は、同じシリーズの全作品に表示されます。':''}</p><div class="ms2"><div class="side"><label class="f search-box"><span>資料を検索</span><input type="search" data-search="refs" value="${esc(refQuery)}" placeholder="タイトル"></label><p class="hint search-count" id="ref-search-count">検索件数を読み込みます</p><div class="list">${refSide()}</div>${RO?'':`<button class="add sm" data-act="gadd" data-s="w">＋ 区分を追加</button>${SRD?'<button class="add sm" data-act="gadd" data-s="s">＋ 共有の区分を追加</button>':''}`}</div><div class="detail">${det}</div></div>`},
   series:()=>{const sid=curSid(),sr=WL.series.find(s=>s.id===sid);
     const opts='<option value="">なし</option>'+WL.series.map(s=>`<option value="${s.id}" ${s.id===sid?'selected':''}>${esc(s.name)||'（無題）'}</option>`).join('');
     const h=`<p class="hint">シリーズに入れると、人物と資料を作品どうしで共有できます。新しい作品は、いまの作品と同じシリーズに入ります。</p><label class="f"><span>この作品が属するシリーズ</span><select data-ws="1">${opts}</select></label><p><button class="sec" data-act="snew">＋ 新しいシリーズを作る</button></p>`;
     if(!sr||!SRD)return h;
     return h+`<section class="card"><div class="bar"><b>シリーズの設定</b></div>${ip('シリーズ名','data-sn="1"',sr.name)}<p class="hint">作品ごとに変わらない人物の項目にチェックを入れます。チェックした項目は、シリーズ内の同じ人物で同じ値になります。チェックを入れた時は、いま開いている作品の値がシリーズ全体に反映され、他の作品は開いた時に置き換わります。チェックを外すと、各作品が持っている値がそのまま残ります。</p><div class="g chk">${CF.filter(f=>f[0]!=='name').map(f=>`<label><input type="checkbox" data-sf="${f[0]}" ${SRD.sharedFields.includes(f[0])?'checked':''}> ${f[1]}</label>`).join('')}</div></section><section class="card"><div class="bar"><b>共有している人物（${SRD.chars.length}）</b></div>${SRD.chars.map((c,i)=>`<div class="xh"><input data-sl="${i}" value="${esc(c.label)}" aria-label="識別用の呼び名"><button data-act="scdel" data-i="${i}">削除</button></div>`).join('')||'<p class="hint">まだありません。人物タブで「シリーズで共有する」を押すと、ここに並びます。</p>'}</section><p><button class="sec" data-act="sdel">このシリーズを削除</button></p>`},
   memo:()=>memoView(),
-  io:()=>syncPanel()+devicePanel()+exportPanel()+`<p class="hint">データはこの端末に保存され、同期を設定するとGoogleドライブにも保存されます。下の書き出しは、控えを取るときに使います。</p>
+  io:()=>syncPanel()+`<section class="card"><h3>全作品のバックアップ</h3>
+    <p>シリーズ共有データと画像を含みます。同期設定と合言葉は含みません。</p>
+    <button id="backup-all">全作品を保存（JSON）</button>
+    <label class="f"><span>バックアップの内容を確認してコピーを追加</span><input id="restore-all" type="file" accept=".json,application/json"></label>
+    </section>`+devicePanel()+exportPanel()+`<p class="hint">データはこの端末に保存され、同期を設定するとGoogleドライブにも保存されます。下の書き出しは、控えを取るときに使います。</p>
     <label class="f"><span>書き出し（いま開いている作品）</span><textarea id="out" rows="6" readonly placeholder="「書き出しを作る」を押すと、ここに表示されます"></textarea></label>
     <p><button class="sec" data-act="mkexp">書き出しを作る</button> <button class="pri" data-act="copy">コピー</button> <span id="msg" class="hint"></span></p>
     <label class="f"><span>読み込み（書き出した文字列を貼り付け。いま開いている作品の内容は上書きされます）</span><textarea id="in" rows="4"></textarea></label>
     <button class="pri" data-act="import">読み込む</button>`
 };
 function render(){
+  if(tab !== "write") document.body.classList.remove("focused");
   displaySync();
   const activeGroup=NAV_GROUPS.find(group=>group.tabs.some(([key])=>key===tab))||NAV_GROUPS[0];
   NAV_LAST[activeGroup.id]=tab;
@@ -1552,6 +1578,11 @@ function render(){
 }
 document.addEventListener('input',e=>{
   const t=e.target,d=t.dataset;
+  if (t.closest("dialog") || t.id === "restore-all") return;
+  if(d.search==='chars'){charQuery=t.value;const list=document.querySelector('.side .list');if(list&&tab==='chars')list.innerHTML=charList();const count=document.querySelector('.search-count');if(count)count.textContent='該当：'+S.chars.filter(c=>!charQuery.trim()||String(c.name||'').toLocaleLowerCase().includes(charQuery.trim().toLocaleLowerCase())).length+'件／全'+S.chars.length+'件';return}
+  if(d.search==='refs'){refQuery=t.value;const list=document.querySelector('.side .list');if(list&&tab==='refs')list.innerHTML=refSide();const all=[...S.refs,...(SRD?SRD.refs:[])].flatMap(g=>g.items||[]),q=refQuery.trim().toLocaleLowerCase(),count=document.querySelector('.search-count');if(count)count.textContent='該当：'+all.filter(it=>!q||String(it.title||'').toLocaleLowerCase().includes(q)).length+'件／全'+all.length+'件';return}
+  if(d.search==='scenes'){SEL.sceneQuery=t.value;const list=document.querySelector('.scene-list');if(list)list.innerHTML=sceneNavListHTML();const q=SEL.sceneQuery.trim().toLocaleLowerCase(),count=document.querySelector('.search-count');if(count)count.textContent='該当：'+S.scenes.filter(s=>(SEL.scenePart===''||String(scenePartOf(s))===SEL.scenePart)&&(!q||[s.title,s.event,s.place].some(v=>String(v||'').toLocaleLowerCase().includes(q)))).length+'件／全'+S.scenes.length+'件';return}
+  if(d.search==='memo'){MEMO_UI.query=t.value;memoRefreshList();return}
   if(d.rel!==undefined&&d.rfield){const rel=(S.relationships||[]).find(item=>item.id===d.rel);if(!rel)return;let target=rel;if(d.rt!==undefined){rel.turns=rel.turns||[];target=rel.turns[+d.rt]}else if(d.rdir&&d.rdir.indexOf('turn')!==0){rel.directions=rel.directions||{};target=rel.directions[d.rdir]||(rel.directions[d.rdir]={})}if(d.rfield==='tagsText'&&d.rt!==undefined)target.tags=t.value.split(/[、,]/).map(tag=>tag.trim()).filter(Boolean);target[d.rfield]=t.value;save();return}
   if(d.relCustom!==undefined){const rel=(S.relationships||[]).find(item=>item.id===d.relCustom);if(rel){rel.customTags=t.value.split(/[、,]/).map(tag=>tag.trim()).filter(Boolean);save()}return}
   if(d.w||t.id==='shsel'||t.id==='cgnew'||d.ws!==undefined||d.nk!==undefined||d.cp!==undefined||(t.id&&t.id.indexOf('fs')===0)||d.exo!==undefined)return;
@@ -1607,8 +1638,8 @@ document.addEventListener('click',async e=>{if(e.relationHandled)return;document
   if(act==='shadd'){const sc=SRD.chars.find(x=>x.id===document.getElementById('shsel').value);if(!sc)return;S.chars.push({id:uid(),sid:sc.id,name:sc.label,imgs:[],extra:[]});applyShared();save();render();return}
   if(act==='gadd'){R(b.dataset.s).push({id:uid(),name:'',items:[]});touchR(b.dataset.s);SEL.r={sc:b.dataset.s,gi:R(b.dataset.s).length-1,ii:-1};render();return}
   if(act==='radd'){R(b.dataset.s)[i].items.push({id:uid(),title:'',body:'',texts:[{k:'',v:''}],imgs:[]});touchR(b.dataset.s);SEL.r={sc:b.dataset.s,gi:i,ii:R(b.dataset.s)[i].items.length-1};render();return}
-  if(act==='rdel'){if(!arm(b,'区分を削除'))return;const groups=R(b.dataset.s),removed=groups.splice(i,1)[0],ids=new Set((removed&&removed.items||[]).map(it=>it.id));(S.chars||[]).forEach(c=>{c.keyItems=(c.keyItems||[]).filter(id=>!ids.has(id))});touchR(b.dataset.s);SEL.r={sc:b.dataset.s,gi:Math.max(0,i-1),ii:-1};render();return}
-  if(act==='ridel'){if(!arm(b,'削除'))return;const items=R(b.dataset.s)[i].items,removed=items.splice(+b.dataset.j,1)[0];if(removed)(S.chars||[]).forEach(c=>{c.keyItems=(c.keyItems||[]).filter(id=>id!==removed.id)});touchR(b.dataset.s);SEL.r.ii=-1;render();return}
+  if(act==="rdel"){if(!arm(b,"区分を削除",referenceImpact(b.dataset.s,i)))return;const groups=R(b.dataset.s),removed=groups.splice(i,1)[0],ids=new Set((removed&&removed.items||[]).map(it=>it.id));(S.chars||[]).forEach(c=>{c.keyItems=(c.keyItems||[]).filter(id=>!ids.has(id))});touchR(b.dataset.s);SEL.r={sc:b.dataset.s,gi:Math.max(0,i-1),ii:-1};render();return}
+  if(act==="ridel"){if(!arm(b,"削除",referenceImpact(b.dataset.s,i,+b.dataset.j)))return;const items=R(b.dataset.s)[i].items,removed=items.splice(+b.dataset.j,1)[0];if(removed)(S.chars||[]).forEach(c=>{c.keyItems=(c.keyItems||[]).filter(id=>id!==removed.id)});touchR(b.dataset.s);SEL.r.ii=-1;render();return}
   if(act==='rmove'){const items=R(b.dataset.s)[+b.dataset.g].items,from=+b.dataset.j,to=from+(+b.dataset.delta);if(to<0||to>=items.length)return;[items[from],items[to]]=[items[to],items[from]];SEL.r={sc:b.dataset.s,gi:+b.dataset.g,ii:to};touchR(b.dataset.s);render();return}
   if(act==='itemattach'){const c=S.chars[i],sel=document.getElementById('item-add-sel-'+i),id=sel&&sel.value;if(!c||!id)return;c.keyItems=c.keyItems||[];if(!c.keyItems.includes(id))c.keyItems.push(id);save();render();return}
   if(act==='itemdetach'){const c=S.chars[+b.dataset.ci],g=R(b.dataset.s)[+b.dataset.g],it=g&&g.items[+b.dataset.i];if(c&&it){c.keyItems=(c.keyItems||[]).filter(id=>id!==it.id);save();render()}return}
@@ -1707,13 +1738,14 @@ document.addEventListener('click',async e=>{if(e.relationHandled)return;document
   if(act==='add'){if(k==='chars'){NEWGRP=cgSel()>=0?S.cg[cgSel()]:((S.chars[selChar()]||{}).grp||'');SEL.chars=S.chars.length;SEL.cg=-1}S[k].push(k==='scenes'?{id:uid(),lv:+b.dataset.lv||3,part:lastPart(),title:'',place:'',time:'',emv:'',chars:'',event:'',memo:''}:{id:uid(),name:'',role:'',want:'',flaw:'',secret:'',grp:NEWGRP||''});save();render();if(k==='scenes')window.scrollTo(0,document.body.scrollHeight);return}
   if(act==='up'||act==='down'){if(k==='scenes'){const j=sibIdx(i,act==='up'?-1:1);if(j>=0){const L=S.scenes;[L[i],L[j]]=[L[j],L[i]]}}else{const j=act==='up'?i-1:i+1;[S[k][i],S[k][j]]=[S[k][j],S[k][i]];if(k==='chars')SEL.chars=j}save();render();return}
   if(act==='del'){if(!b.classList.contains('armed')){b.classList.add('armed');b.textContent='もう一度押して削除';setTimeout(()=>{b.classList.remove('armed');b.textContent='削除'},3000);return}
-    if(k==='chars'){const person=S.chars[i],impact=(S.relationships||[]).filter(rel=>rel.aId===person.id||rel.bId===person.id).length;if(impact&&!confirm('この人物に紐づく関係 '+impact+' 件も削除されます。続けますか？'))return;S.relationships=(S.relationships||[]).filter(rel=>rel.aId!==person.id&&rel.bId!==person.id);if(SEL.relationship&&!S.relationships.some(rel=>rel.id===SEL.relationship))SEL.relationship=null}
+    if (!confirmRemoval(k,S[k][i])) return;
+    if(k==="chars"){const person=S.chars[i];S.relationships=(S.relationships||[]).filter(rel=>rel.aId!==person.id&&rel.bId!==person.id);if(SEL.relationship&&!S.relationships.some(rel=>rel.id===SEL.relationship))SEL.relationship=null}
     if(k==='scenes'&&S.scenes[i]&&S.scenes[i].id===SEL.scene)SEL.scene=null;if(k==='scenes'&&S.scenes[i]){const sceneId=S.scenes[i].id;(S.relationships||[]).forEach(rel=>{rel.sceneIds=(rel.sceneIds||[]).filter(id=>id!==sceneId);(rel.turns||[]).forEach(turn=>{if(turn.sceneId===sceneId)turn.sceneId=''})})}S[k].splice(i,1);save();render();return}
   if(act==='copy'){const o=document.getElementById('out'),m=document.getElementById('msg');if(!o.value){m.textContent='先に「書き出しを作る」を押してください';return}o.select();
     let ok=false;try{ok=document.execCommand('copy')}catch(x){}
     m.textContent=ok?'コピーしました':'選択された文字列を、手動でコピーしてください';return}
   if(act==='import'){const m=document.getElementById('in').value.trim();
-    try{const j=JSON.parse(m),im=j._imgs||{};delete j._imgs;for(const id in im){IMG[id]=im[id];try{await kvSet('I:'+id,im[id])}catch(x){}}S=Object.assign(blank(),j);migrate();await migImgs();save();tab='ov';render()}catch(x){b.textContent='読み込めませんでした。文字列を確認してください'}}
+    try{const j=JSON.parse(m);if(j.format==="sousaku-library-1"){alert("全作品のバックアップは「全作品のバックアップ」欄から復元してください。");return}const im=j._imgs||{};delete j._imgs;for(const id in im){IMG[id]=im[id];try{await kvSet('I:'+id,im[id])}catch(x){}}S=Object.assign(blank(),j);migrate();await migImgs();save();tab='ov';render()}catch(x){b.textContent='読み込めませんでした。文字列を確認してください'}}
 });
 document.addEventListener('change',async e=>{const t=e.target;if(t.dataset&&t.dataset.rel!==undefined&&t.dataset.rt!==undefined&&t.dataset.rfield){const rel=(S.relationships||[]).find(x=>x.id===t.dataset.rel),turn=rel&&(rel.turns||[])[+t.dataset.rt];if(turn){if(t.dataset.rfield==='tagsText')turn.tags=t.value.split(/[、,]/).map(tag=>tag.trim()).filter(Boolean);turn[t.dataset.rfield]=t.value;save()}return}if(t.dataset&&t.dataset.relTag!==undefined){const n=t.dataset.relTag.indexOf('.'),id=t.dataset.relTag.slice(0,n),tag=t.dataset.relTag.slice(n+1),rel=(S.relationships||[]).find(x=>x.id===id);if(rel){rel.tags=rel.tags||[];rel.tags=t.checked?[...new Set([...rel.tags,tag])]:rel.tags.filter(x=>x!==tag);save();render()}return}if(t.dataset&&t.dataset.rscene!==undefined){const n=t.dataset.rscene.indexOf('.'),id=t.dataset.rscene.slice(0,n),sid=t.dataset.rscene.slice(n+1),rel=(S.relationships||[]).find(x=>x.id===id);if(rel){rel.sceneIds=rel.sceneIds||[];rel.sceneIds=t.checked?[...new Set([...rel.sceneIds,sid])]:rel.sceneIds.filter(x=>x!==sid);save();render()}return}if(t.dataset&&t.dataset.rimage!==undefined){const n=t.dataset.rimage.indexOf('.'),id=t.dataset.rimage.slice(0,n),imageId=t.dataset.rimage.slice(n+1),rel=(S.relationships||[]).find(x=>x.id===id);if(rel){rel.imageIds=rel.imageIds||[];rel.imageIds=t.checked?[...new Set([...rel.imageIds,imageId])]:rel.imageIds.filter(x=>x!==imageId);save();render()}return}if(t.dataset&&t.dataset.sceneFilter!==undefined){SEL.scenePart=t.value;const visible=S.scenes.filter(s=>t.value===''||String(scenePartOf(s))===t.value);if(!visible.some(s=>s.id===SEL.scene))SEL.scene=visible.length?visible[0].id:null;render();return}if(t.dataset&&t.dataset.w){switchTo(t.value);return}if(t.dataset&&t.dataset.ws!==undefined){setWorkSeries(t.value);return}if(t.dataset&&t.dataset.sf){toggleField(t.dataset.sf,t.checked);return}if(t.dataset&&t.dataset.nk){ST.nk=t.checked;stSave();render();return}if(t.dataset&&t.dataset.cp!==undefined){toggleCp(+t.dataset.cp,t.dataset.cid,t.checked);return}if(t.dataset&&t.dataset.r&&t.dataset.rk){const [sc,c,i]=t.dataset.r.split('.');R(sc)[+c].items[+i][t.dataset.rk]=t.value;touchR(sc);render();return}if(t.type!=='file'||!t.dataset.t)return;const o=tgt(t.dataset.t);o.imgs=o.imgs||[];for(const f of t.files){try{const u=await shrink(f),id=newId();IMG[id]=u;kvSet('I:'+id,u).catch(()=>warn(true));o.imgs.push(id)}catch(x){}}savesc(t.dataset.t);render();});
 async function init(){let d=null,wl=null;try{wl=await kvGet('WL')}catch(e){}if(wl&&wl.list&&wl.list.length)WL=wl;else wl=null;try{d=await kvGet('S:'+WL.cur)}catch(e){}if(!d&&!wl){try{d=await kvGet('S')}catch(e){}}
@@ -1724,7 +1756,8 @@ async function init(){let d=null,wl=null;try{wl=await kvGet('WL')}catch(e){}if(w
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});window.addEventListener('pagehide',flushPersist);document.addEventListener('visibilitychange',()=>{if(document.hidden)flushPersist()});
   window.addEventListener('online',()=>{syncDirty().then(()=>pull())});
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}
-init();
 </script>
+<script src="notebook.js"></script>
+<script>init();</script>
 </body>
 </html>
