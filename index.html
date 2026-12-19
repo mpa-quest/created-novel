@@ -496,6 +496,7 @@ const scrollToRelationship=relationshipId=>{
   window.scrollTo({top:end,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 };
 const SEL={chars:0,cg:-1,w:null,f:null,scene:null,scenePart:'',relationship:null,relationshipFolds:{},r:{sc:'w',gi:0,ii:-1}};
+const characterSceneFolds=Object.create(null);
 let writeReading=false;
 const selChar=()=>{const n=S.chars.length;if(SEL.chars>=n)SEL.chars=n-1;if(SEL.chars<0)SEL.chars=0;return SEL.chars};
 const cgOpen={},refOpen={};let NEWGRP='';
@@ -671,7 +672,7 @@ function charKeyItemUI(c, i, a) {
 }
 
 
-const appearHtml=c=>{const all=smallsInOrder();if(!all.length)return '';const L=all.filter(s=>(s.cids||[]).includes(c.id)),LB=labels();return `<div class="f"><span>登場するシーン（${L.length}）</span>${L.length?`<div class="ctx">${L.map(s=>`<div>${esc(LB[s.id])}｜${esc(sn(s)||s.place||'')}</div>`).join('')}</div>`:'<p class="hint">まだ、どのシーンにも登場していません。箱書きの小箱で、登場人物に選んでください。</p>'}</div>`};
+const appearHtml=c=>{const all=smallsInOrder();if(!all.length)return '';const L=all.filter(s=>(s.cids||[]).includes(c.id)),LB=labels();return `<details class="character-scene-fold" data-char-scenes="${esc(c.id)}" ${characterSceneFolds[c.id]?'open':''}><summary>登場するシーン（${L.length}）</summary>${L.length?`<div class="ctx">${L.map(s=>`<div>${esc(LB[s.id])}｜${esc(sn(s)||s.place||'')}</div>`).join('')}</div>`:'<p class="hint">まだ、どのシーンにも登場していません。箱書きの小箱で、登場人物に選んでください。</p>'}</details>`};
 /**
  * 本文の文字数を数えます。
  * ルビ記法は、読みではなく親文字だけを原稿の文字数に含めます。
@@ -1583,7 +1584,7 @@ document.addEventListener('dragstart',e=>{const handle=e.target.closest('.img-dr
 document.addEventListener('dragover',e=>{if(e.target.closest('.char-image-row')&&draggedCharacterImage)e.preventDefault()});
 document.addEventListener('drop',e=>{const row=e.target.closest('.char-image-row');if(!row||!draggedCharacterImage||row.dataset.t!==draggedCharacterImage.t)return;e.preventDefault();const owner=tgt(row.dataset.t),from=owner.imgs.indexOf(draggedCharacterImage.id),target=owner.imgs.indexOf(row.dataset.iid);if(from<0||target<0||from===target){draggedCharacterImage=null;return}const moved=owner.imgs.splice(from,1)[0],insertAt=target+(e.clientY>row.getBoundingClientRect().top+row.getBoundingClientRect().height/2?1:0)-(from<target?1:0);owner.imgs.splice(Math.max(0,insertAt),0,moved);savesc(row.dataset.t);draggedCharacterImage=null;render()});
 document.addEventListener('dragend',()=>{draggedCharacterImage=null;document.querySelectorAll('.char-image-row.dragging').forEach(row=>row.classList.remove('dragging'))});
-document.addEventListener('toggle',e=>{const fold=e.target.closest&&e.target.closest('details[data-rel-fold]');if(!fold)return;const marker=fold.dataset.relFold,last=marker.lastIndexOf('.'),id=marker.slice(0,last),kind=marker.slice(last+1);SEL.relationshipFolds[id]=SEL.relationshipFolds[id]||{};SEL.relationshipFolds[id][kind]=fold.open},true);
+document.addEventListener('toggle',e=>{const personFold=e.target.closest&&e.target.closest('details[data-char-scenes]');if(personFold){characterSceneFolds[personFold.dataset.charScenes]=personFold.open;return}const fold=e.target.closest&&e.target.closest('details[data-rel-fold]');if(!fold)return;const marker=fold.dataset.relFold,last=marker.lastIndexOf('.'),id=marker.slice(0,last),kind=marker.slice(last+1);SEL.relationshipFolds[id]=SEL.relationshipFolds[id]||{};SEL.relationshipFolds[id][kind]=fold.open},true);
 document.addEventListener('click',e=>{const button=e.target.closest&&e.target.closest('button.relation-open');if(!button)return;e.preventDefault();e.relationHandled=true;SEL.relationship=button.dataset.id;render();setTimeout(()=>scrollToRelationship(button.dataset.id),50)},true);
 document.addEventListener('click',async e=>{if(e.relationHandled)return;document.querySelectorAll('details.msel[open]').forEach(dt=>{if(!dt.contains(e.target))dt.open=false});const y0=window.scrollY;
   const im=e.target.closest('.im img');if(im){im.classList.toggle('big');return}
