@@ -2026,3 +2026,58 @@ dialog::backdrop { background: rgb(0 0 0 / 40%); }
 .search-result span { display: block; font-size: .9em; white-space: pre-wrap; }
 .search-result mark { color: var(--ink); background: color-mix(in srgb,var(--accent) 25%,var(--surface)); }
 
+
+/* 作品指定の一覧は検索ボタンが画面外に押し出されないよう高さを制限します。 */
+.scope-line { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.scope-line select { flex: 1; min-width: 0; }
+#find-works {
+  max-height: 22dvh;
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#find-works label { display: flex; gap: 8px; align-items: center; min-height: 40px; overflow-wrap: anywhere; }
+#find-works input { flex-shrink: 0; }
+#find-progress { font-size: .9em; margin-inline: 6px; }
+#finder .work-results > summary {
+  background: var(--bg);
+  padding: 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.work-results > details { margin-inline-start: 12px; }
+.search-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+#finder [hidden], #find-back[hidden] { display: none; }
+
+
+/* 未取得データは一覧内だけでスクロールし、取得操作と進捗を見える位置に保ちます。 */
+#find-download {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+#download-list { max-height: 22dvh; overflow: auto; margin: 6px 0 12px; }
+#download-list label { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+#download-list input { flex-shrink: 0; }
+#download-message:not(:empty) { margin-top: 8px; }
+#download-run { max-width: 100%; white-space: normal; }
+#find-download .bar { margin-top: 8px; }
+
+
+/* ドライブとの比較日時は作品名の下に並べ、狭い画面では折り返します。 */
+#find-check { margin-top: 10px; max-width: 100%; white-space: normal; }
+#download-list small { display: block; line-height: 1.6; color: var(--ink); }
+#download-list label + label { border-top: 1px solid var(--line); }
+#download-list label { padding-block: 6px; }
+#download-message { white-space: pre-line; }
+
+
+/* 二つの更新操作を画面幅に合わせて折り返します。 */
+.drive-search-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.drive-search-actions #find-check { margin-top: 0; }
+#find-catalog { max-width: 100%; white-space: normal; }
+

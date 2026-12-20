@@ -12,11 +12,20 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="quick"><button id="find-open">作品内検索</button><button class="sec" id="state">読み込み中</button></div>
+  <div class="quick"><button id="find-open">検索</button><button id="find-back" class="sec" hidden>結果に戻る</button><button class="sec" id="state">読み込み中</button></div>
   <dialog id="finder">
-    <form method="dialog" class="bar sb"><b>作品内検索</b><button>閉じる</button></form>
+    <form method="dialog" class="bar sb"><b>作品を検索</b><button>閉じる</button></form>
     <input id="find-word" type="search" list="recent-words" placeholder="例　魔法 学校 -炎" aria-label="検索語" autocomplete="off">
     <datalist id="recent-words"></datalist>
+    <label class="scope-line">検索範囲
+      <select id="find-scope">
+        <option value="current">現在の作品</option>
+        <option value="series">現在のシリーズ</option>
+        <option value="all">すべての作品</option>
+        <option value="selected">作品を指定</option>
+      </select>
+    </label>
+    <fieldset id="find-works" hidden><legend>検索する作品</legend></fieldset>
     <details class="find-options">
       <summary>検索条件</summary>
       <div class="bar"><button id="find-all" class="sec">すべて選択</button><button class="sec" id="find-none">すべて解除</button></div>
@@ -28,6 +37,30 @@
       <p>「"魔法 学校"」で空白を含む語句を検索します。「-炎」はすべての候補から炎を含む項目を除きます。</p>
       <p>同じ項目の複数の欄を照合します。本文は小箱単位、構成は現在の構成法が対象です。詳細を外しても本文と構成は検索できます。</p>
     </details>
+    <div id="find-actions" hidden>
+      <p class="hint">通常の検索は端末内だけで行います。更新確認は選んだ範囲の作品と共有データが対象です。</p>
+      <button id="find-run">検索する</button>
+      <button id="find-stop" class="sec" hidden>キャンセル</button>
+      <span id="find-progress" role="status"></span>
+    </div>
+    <div class="drive-search-actions">
+      <button class="sec" id="find-check">Googleドライブの更新を確認</button>
+      <button class="sec" id="find-catalog">作品一覧を更新して再検索</button>
+    </div>
+    <p class="hint">一覧更新では、Googleドライブから選択範囲内の未取得データも読み込みます。新作をまとめて探すには「すべての作品」を選んでください。</p>
+    <section id="find-download" hidden aria-label="Googleドライブからの取得">
+      <b id="download-title"></b>
+      <div id="download-options">
+        <div class="bar">
+          <button class="sec sm" id="download-all">すべて選択</button>
+          <button class="sec sm" id="download-none">すべて解除</button>
+        </div>
+        <div id="download-list"></div>
+        <button id="download-run">Googleドライブから取得して再検索</button>
+      </div>
+      <button class="sec" id="download-stop" hidden>取得をキャンセル</button>
+      <div class="hint" id="download-message" role="status"></div>
+    </section>
     <div id="matches" aria-live="polite"></div>
   </dialog>
   <dialog id="resolution"><form method="dialog" class="bar sb"><b>同期の競合</b><button>閉じる</button></form><div id="choices"></div></dialog>
@@ -45,9 +78,10 @@ const blank=()=>({title:'',ov:{logline:'',theme:'',anti:'',tcj:'',want:'',thru:'
 let S=blank(),tab='ov';
 try{const r=localStorage.getItem(KEY);if(r)S=Object.assign(blank(),JSON.parse(r))}catch(e){}
 const migRefs=arr=>{(arr||[]).forEach(g=>{(g.items||[]).forEach(it=>{if(!Array.isArray(it.texts)){it.texts=it.body?[{k:'内容・出典',v:it.body}]:[{k:'',v:''}]}})})};
-const migrateKeyItems=groups=>{let changed=false;const chars=S.chars||[];chars.forEach(c=>{c.keyItems=Array.isArray(c.keyItems)?c.keyItems:[]});(groups||[]).forEach(g=>(g.items||[]).forEach(it=>{if(it.cid){const c=chars.find(x=>x.id===it.cid);if(c&&!c.keyItems.includes(it.id))c.keyItems.push(it.id);delete it.cid;changed=true}}));return changed};
+const migrateKeyItems=(groups,work=S)=>{let changed=false;const chars=work.chars||[];chars.forEach(c=>{c.keyItems=Array.isArray(c.keyItems)?c.keyItems:[]});(groups||[]).forEach(g=>(g.items||[]).forEach(it=>{if(it.cid){const c=chars.find(x=>x.id===it.cid);if(c&&!c.keyItems.includes(it.id))c.keyItems.push(it.id);delete it.cid;changed=true}}));return changed};
 const cleanKeyItemLinks=()=>{const ids=new Set();[...(S.refs||[]),...((SRD&&SRD.refs)||[])].forEach(g=>(g.items||[]).forEach(it=>ids.add(it.id)));(S.chars||[]).forEach(c=>{c.keyItems=[...new Set((c.keyItems||[]).filter(id=>ids.has(id)))];});};
-const migrate=()=>{S.pl=S.pl||{};S.relationships=S.relationships||[];memoMigrate();(S.scenes||[]).forEach(s=>{if(s.emo!==undefined){if(s.emv===undefined){const m={'＋':5,'－':-5,'±':0};if(m[s.emo]!==undefined)s.emv=m[s.emo]}delete s.emo}});const L0=S.scenes||[];if(L0.some(s=>(s.lv||3)>1&&s.pid===undefined)){let bg='',md='';L0.forEach(s=>{const l=s.lv||3;if(l===1){bg=s.id;md=''}else if(l===2){s.pid=bg;md=s.id}else s.pid=md||bg})}const p=S.plot;if(p&&!S.pl.kisho&&(p.ki||p.sho||p.ten||p.ketsu))S.pl.kisho=[p.ki||'',p.sho||'',p.ten||'',p.ketsu||''];S.chars.forEach(c=>{if(c.flaw){(c.extra=c.extra||[]).push({k:'弱さ・欠点',v:c.flaw})}delete c.flaw});migRefs(S.refs);migrateKeyItems(S.refs);};migrate();
+/** 指定した作品を現行形式に整えます。検索時は端末から取得したコピーを渡します。 */
+const migrate=(work=S)=>{work.pl=work.pl||{};work.relationships=work.relationships||[];memoMigrate(work);(work.scenes||[]).forEach(s=>{if(s.emo!==undefined){if(s.emv===undefined){const m={'＋':5,'－':-5,'±':0};if(m[s.emo]!==undefined)s.emv=m[s.emo]}delete s.emo}});const L0=work.scenes||[];if(L0.some(s=>(s.lv||3)>1&&s.pid===undefined)){let bg='',md='';L0.forEach(s=>{const l=s.lv||3;if(l===1){bg=s.id;md=''}else if(l===2){s.pid=bg;md=s.id}else s.pid=md||bg})}const p=work.plot;if(p&&!work.pl.kisho&&(p.ki||p.sho||p.ten||p.ketsu))work.pl.kisho=[p.ki||'',p.sho||'',p.ten||'',p.ketsu||''];work.chars.forEach(c=>{if(c.flaw){(c.extra=c.extra||[]).push({k:'弱さ・欠点',v:c.flaw})}delete c.flaw});migRefs(work.refs);migrateKeyItems(work.refs,work);};migrate();
 const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('sousaku',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 const kvGet=async k=>{const d=await idb();return new Promise((res,rej)=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})};
 const kvSet=async(k,v)=>{const d=await idb();return new Promise((res,rej)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})};
@@ -288,13 +322,16 @@ const saveWL=()=>{persistWL();touch('index')};
 
 
 /** 参照用文書の並行処理を除き、同期に使った通信時間を種類別に集計します。 */
-const call = async (o, timeout = 0) => {
+const call = async (o, timeout = 0, signal = null) => {
   const labels = { stat: "更新確認・受信", get: "受信", put: "保存", images: "画像受信", imgget: "画像受信", imgput: "画像送信", del: "削除", gc: "画像整理" };
   const label = labels[o.op];
   const times = syncTimes;
   const begin = performance.now();
   // 文書の更新と再確認だけに時間制限を設けます。通常の作品保存は中断しません。
   const controller = timeout ? new AbortController() : null;
+  // 検索画面の取得キャンセルとタイムアウトの両方に対応します。
+  const cancel = () => controller?.abort();
+  signal?.addEventListener("abort", cancel, {once:true});
   const timer = controller ? setTimeout(() => controller.abort(), timeout) : null;
   let reading = false;
   try {
@@ -308,7 +345,7 @@ const call = async (o, timeout = 0) => {
     reading = true;
     return await response.json();
   } catch (error) {
-    if (!timeout) throw error;
+    if (!timeout || signal?.aborted) throw error;
     if (controller.signal.aborted) throw new Error(timeout / 1000 + "秒以内に応答が完了しませんでした");
     if (error instanceof SyntaxError) throw new Error("サーバーの応答がJSON形式ではありません");
     if (error instanceof TypeError) {
@@ -317,6 +354,7 @@ const call = async (o, timeout = 0) => {
     throw error;
   } finally {
     if (!timeout && label && started) times.set(label, (times.get(label) || 0) + performance.now() - begin);
+    signal?.removeEventListener("abort", cancel);
     if (timer !== null) clearTimeout(timer);
   }
 };
@@ -331,6 +369,8 @@ const wname=id=>{const w=WL.list.find(x=>x.id===id);return (w&&w.name)||'（無�
 const push = async (id, force) => {
   id = id || WL.cur;
   if (!ST.cfg) return;
+  // 一覧更新時に保持した端末固有の項目は、競合の解決まで自動送信しません。
+  if (id === "index" && !force && conflicts.has(id)) return setStat(conflictMsg(id));
   setStat(syncLabel(id) + "の送信準備中");
   try {
     const revision = edits.get(id);
@@ -568,15 +608,17 @@ const refSel=()=>{const G=[...S.refs.map((g,gi)=>({g,sc:'w',gi})),...(SRD?SRD.re
 const refSide=()=>{const {G,cur,ii}=refSel(),q=refQuery.trim(),test=makeFilter("refs",q);return G.map(({g,sc,gi})=>{const on=cur&&cur.sc===sc&&cur.gi===gi,key=sc+":"+g.id,open=!!q||refOpen[key]!==false,items=(g.items||[]).map((it,k)=>({it,k})).filter(x=>test(x.it));if(q&&!items.length)return '';return `<div class="gh"><button class="li lh${on&&ii===-1?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}">${esc(g.name)||'（区分名なし）'}（${q?items.length:(g.items||[]).length}）${sc==='s'?'<span class="badge">共有</span>':''}</button><button class="tg" data-act="reftog" data-s="${sc}" data-g="${gi}" aria-label="区分を${open?'閉じる':'開く'}" aria-expanded="${open}">${open?'▾':'▸'}</button></div>`+(open?items.map(({it,k})=>{const hName=S.chars.filter(c=>(c.keyItems||[]).includes(it.id)).map(c=>c.name||"名前なし").join("、");return `<button class="li sub${on&&ii===k?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}" data-j="${k}"><span class="lt">${esc(it.title)||'資料 '+(k+1)}</span>${hName?`<span class="badge">${esc(hName)}</span>`:''}</button>`}).join(''):'')}).join('')||(q?'<p class="mut">条件に合う項目がありません</p>':'<p class="mut">まだ区分がありません</p>')};
 const refreshList=()=>{const sl=document.querySelector('.side .list');if(!sl)return;if(tab==='chars')sl.innerHTML=charList();else if(tab==='refs')sl.innerHTML=refSide()};
 let SRD=null;
+// 未取得時の仮データを、取得済みの空のシリーズと区別します。
+const emptySeries = new WeakSet();
 const SF0=['sex','numer','bday','blood','past'];
 const normSR=d=>{const r=Object.assign({sharedFields:SF0.slice(),chars:[],refs:[]},d||{});migRefs(r.refs);return r;};
 const curSid=()=>{const w=WL.list.find(x=>x.id===WL.cur);return (w&&w.sid)||null};
-const loadSR=async()=>{const sid=curSid();SRD=null;if(!sid)return false;let d=null;try{d=await kvGet('SR:'+sid)}catch(e){}SRD=normSR(d);return !!d};
-const persistSR = () => { const sid = curSid(); if (SRD && sid) storeLocal("SR:" + sid, SRD); };
+const loadSR=async()=>{const sid=curSid();SRD=null;if(!sid)return false;let d=null;try{d=await kvGet('SR:'+sid)}catch(e){}SRD=normSR(d);if(!d)emptySeries.add(SRD);return !!d};
+const persistSR = () => { const sid = curSid(); if (SRD && sid) { emptySeries.delete(SRD); storeLocal("SR:" + sid, SRD); } };
 const saveSR=()=>{persistSR();const sid=curSid();if(sid)touch(sid)};
 const linked=c=>!!(c.sid&&SRD&&SRD.chars.some(x=>x.id===c.sid));
 const isSh=(c,k)=>linked(c)&&SRD.sharedFields.includes(k);
-const applyShared=()=>{if(!SRD)return;S.chars.forEach(c=>{if(!c.sid)return;const sc=SRD.chars.find(x=>x.id===c.sid);if(!sc)return;SRD.sharedFields.forEach(k=>{if(sc.vals[k]!==undefined)c[k]=sc.vals[k]})})};
+const applyShared=(work=S,series=SRD)=>{if(!series)return;work.chars.forEach(c=>{if(!c.sid)return;const sc=series.chars.find(x=>x.id===c.sid);if(!sc)return;series.sharedFields.forEach(k=>{if(sc.vals[k]!==undefined)c[k]=sc.vals[k]})})};
 const syncShared=(c,k,v)=>{if(!isSh(c,k))return;const sc=SRD.chars.find(x=>x.id===c.sid);if(sc){sc.vals[k]=v;saveSR()}};
 const R=sc=>sc==='s'?SRD.refs:S.refs;
 const touchR=sc=>sc==='s'?saveSR():save();
@@ -610,7 +652,7 @@ const ensureImgs=async()=>{for(const id of refIds()){if(IMG[id])continue;let v=n
 let fv=false,fvAgain=false;
 const fetchVisible=async()=>{if(fv){fvAgain=true;return}fv=true;try{do{fvAgain=false;for(const el of [...document.querySelectorAll('img[data-iid]')]){const id=el.dataset.iid;if(IMG[id]){if(el.src!==IMG[id])el.src=IMG[id];continue}let v=null;try{v=await kvGet('I:'+id)}catch(e){}if(!v&&ST.cfg){try{const r=await call({op:'imgget',iid:id});if(r.ok&&r.data){v=r.data;ST.up[id]=1;stSave();if(!ST.nk)kvSet('I:'+id,v).catch(()=>{})}}catch(e){}}if(v){IMG[id]=v;setImg(id)}}}while(fvAgain)}finally{fv=false}};
 const devicePanel=()=>`<section class="card"><div class="bar"><b>この端末の容量</b></div><label class="chk1"><input type="checkbox" data-nk="1" ${ST.nk?'checked':''} ${ST.cfg?'':'disabled'}> この端末に画像を残さない</label><p class="hint">オンにすると、画像は見る時にドライブから取り出し、端末には保存しません。端末の容量は、文章のデータだけになります。画像の表示に通信が必要で、オフラインでは見られません。${ST.cfg?'':'（Googleドライブ同期を設定すると選べます）'}初期設定は、画像を端末に残す（オフ）です。</p><p><button class="sec" data-act="uclean">端末内の送信済みの画像を消す</button></p><p><button class="sec" data-act="ugc">使われていない画像を整理する</button></p><p><button class="sec" data-act="uscan">容量を調べる</button></p><div id="usage" class="usage"></div></section>`;
-const smallsInOrder=()=>{const T=treeD(),o=[];T.nodes.forEach(n=>{n.mid.forEach(m=>m.small.forEach(x=>o.push(x)));n.direct.forEach(x=>o.push(x))});T.oMid.forEach(m=>m.small.forEach(x=>o.push(x)));T.oSmall.forEach(x=>o.push(x));return o};
+const smallsInOrder=(work=S)=>{const T=treeD(work),o=[];T.nodes.forEach(n=>{n.mid.forEach(m=>m.small.forEach(x=>o.push(x)));n.direct.forEach(x=>o.push(x))});T.oMid.forEach(m=>m.small.forEach(x=>o.push(x)));T.oSmall.forEach(x=>o.push(x));return o};
 const charNames=s=>{const ids=new Set(s.cids||[]);return [...S.chars.filter(c=>ids.has(c.id)).map(c=>c.name||'（名前なし）'),...(s.chars?[s.chars]:[])].join('、')};
 const cpSummary=s=>{const ids=new Set(s.cids||[]),n=S.chars.filter(c=>ids.has(c.id)).map(c=>c.name||'（名前なし）');return n.length?n.join('、'):'選択なし'};
 const aimsCount=s=>{const ids=new Set(s.cids||[]);return S.chars.filter(c=>ids.has(c.id)).length};
@@ -840,26 +882,26 @@ function memoNewId() {
  * それを、メモの1件目として引き継ぎます。
  * ※アプリを開いた直後と、データを読み込んだ直後に呼ばれます。
  */
-function memoMigrate() {
+function memoMigrate(work = S) {
   // メモの配列がなければ、空の配列を用意します
-  if (!Array.isArray(S.memos)) {
-    S.memos = [];
+  if (!Array.isArray(work.memos)) {
+    work.memos = [];
   }
 
   // 古い文章が残っているときだけ、メモの1件目に変換します
-  if (typeof S.notes === "string" && S.notes.trim() !== "") {
+  if (typeof work.notes === "string" && work.notes.trim() !== "") {
     const now = Date.now();
     // IDを固定にしているのは、別の端末で変換しても、同じメモとして扱うためです
-    S.memos.unshift({
+    work.memos.unshift({
       id: "mlegacy",
       title: "メモ",
-      body: S.notes,
+      body: work.notes,
       tags: [],
       created: now,
       updated: now
     });
     // 二重に変換されないよう、古い文章は空にします
-    S.notes = "";
+    work.notes = "";
   }
 }
 
@@ -1374,17 +1416,17 @@ function bar(kind,i,n,label){if(RO)return `<div class="bar sb"><b>${label}</b></
   return `<div class="bar sb"><b>${label}</b><button data-act="up" data-k="${kind}" data-i="${i}" ${i===0?'disabled':''} aria-label="上へ">↑</button><button data-act="down" data-k="${kind}" data-i="${i}" ${i===n-1?'disabled':''} aria-label="下へ">↓</button><button data-act="del" data-k="${kind}" data-i="${i}">削除</button></div>`;
 }
 const lvOf=s=>s.lv||3;
-const bigPart=s=>Math.min(s.part||0,METHODS[S.method||'kisho'].p.length-1);
-const treeD=()=>{const L=S.scenes,by={};L.forEach(s=>{by[s.id]=s});
-  const bigs=L.filter(s=>lvOf(s)===1).map((s,k)=>({s,k})).sort((a,b)=>bigPart(a.s)-bigPart(b.s)||a.k-b.k).map(o=>o.s);
+const bigPart=(s,work=S)=>Math.min(s.part||0,METHODS[work.method||'kisho'].p.length-1);
+const treeD=(work=S)=>{const L=work.scenes,by={};L.forEach(s=>{by[s.id]=s});
+  const bigs=L.filter(s=>lvOf(s)===1).map((s,k)=>({s,k})).sort((a,b)=>bigPart(a.s,work)-bigPart(b.s,work)||a.k-b.k).map(o=>o.s);
   const mids=L.filter(s=>lvOf(s)===2),smalls=L.filter(s=>lvOf(s)===3);
   const isBig=id=>!!by[id]&&lvOf(by[id])===1,isMid=id=>!!by[id]&&lvOf(by[id])===2;
   const nodes=bigs.map(b=>({s:b,mid:mids.filter(m=>m.pid===b.id).map(m=>({s:m,small:smalls.filter(x=>x.pid===m.id)})),direct:smalls.filter(x=>x.pid===b.id)}));
   const oMid=mids.filter(m=>!isBig(m.pid)).map(m=>({s:m,small:smalls.filter(x=>x.pid===m.id)}));
   const oSmall=smalls.filter(x=>!isMid(x.pid)&&!isBig(x.pid));
   return {nodes,oMid,oSmall}};
-const labels=()=>{const M=METHODS[S.method||'kisho'],T=treeD(),lab={},cnt=M.p.map((_,pi)=>T.nodes.filter(n=>bigPart(n.s)===pi).length),seen=M.p.map(()=>0);
-  T.nodes.forEach(n=>{const pi=bigPart(n.s),k=seen[pi]++,bl=cnt[pi]>1?M.p[pi]+(CIRC[k]||k+1):M.p[pi];lab[n.s.id]='大箱 '+bl;
+const labels=(work=S)=>{const M=METHODS[work.method||'kisho'],T=treeD(work),lab={},cnt=M.p.map((_,pi)=>T.nodes.filter(n=>bigPart(n.s,work)===pi).length),seen=M.p.map(()=>0);
+  T.nodes.forEach(n=>{const pi=bigPart(n.s,work),k=seen[pi]++,bl=cnt[pi]>1?M.p[pi]+(CIRC[k]||k+1):M.p[pi];lab[n.s.id]='大箱 '+bl;
     n.mid.forEach((m,mi)=>{const ml=bl+'-'+(mi+1);lab[m.s.id]='中箱 '+ml;m.small.forEach((x,xi)=>{lab[x.id]='小箱 '+ml+'-'+(xi+1)})});
     n.direct.forEach((x,xi)=>{lab[x.id]='小箱 '+bl+'-直'+(xi+1)})});
   T.oMid.forEach((m,mi)=>{lab[m.s.id]='中箱（未所属）'+(mi+1);m.small.forEach((x,xi)=>{lab[x.id]='小箱（未所属）'+(mi+1)+'-'+(xi+1)})});
@@ -1577,14 +1619,14 @@ const VIEWS={
     <label class="f"><span>読み込み（書き出した文字列を貼り付け。いま開いている作品の内容は上書きされます）</span><textarea id="in" rows="4"></textarea></label>
     <button class="pri" data-act="import">読み込む</button>`
 };
-function render(){
+function render(fetchImages = true){
   if(tab !== "write") document.body.classList.remove("focused");
   displaySync();
   const activeGroup=NAV_GROUPS.find(group=>group.tabs.some(([key])=>key===tab))||NAV_GROUPS[0];
   NAV_LAST[activeGroup.id]=tab;
   document.getElementById('tabs').innerHTML=`<div class="nav-main" role="tablist" aria-label="メニュー分類">${NAV_GROUPS.map(group=>`<button role="tab" data-act="navgroup" data-k="${group.id}" aria-selected="${group.id===activeGroup.id}" aria-controls="nav-subtabs">${group.label}</button>`).join('')}</div><div class="nav-sub" id="nav-subtabs" role="tablist" aria-label="${activeGroup.label}">${activeGroup.tabs.map(([key,label])=>`<button role="tab" data-act="tab" data-k="${key}" aria-selected="${key===tab}">${label}</button>`).join('')}</div>`;
   const sh=document.querySelector('.sheet'),sl=sh?sh.scrollLeft:0;RO=(tab in EDIT)&&!EDIT[tab];const ls=document.querySelector('.side .list'),lt=(ls&&lastTab===tab)?ls.scrollTop:0,main=document.getElementById('main');main.innerHTML=(tab in EDIT?modeBar():'')+VIEWS[tab]();main.classList.toggle('relation-scroll-room',tab==='chars'&&!!SEL.relationship);lastTab=tab;const ls2=document.querySelector('.side .list');if(ls2&&lt)ls2.scrollTop=lt;const sh2=document.querySelector('.sheet');if(sh2)sh2.scrollLeft=sl;
-  document.querySelector('.title').value=S.title||'';renderWbar();fetchVisible();updateSearchCount();
+  document.querySelector('.title').value=S.title||'';renderWbar();if(fetchImages)fetchVisible();updateSearchCount();
 }
 document.addEventListener('input',e=>{
   const t=e.target,d=t.dataset;
