@@ -605,7 +605,30 @@ const relationView=(c,i)=>{
   return `<section class="card relation-card"><div class="bar sb"><b>人物関係（${related.length}）</b></div><p class="hint">同じ作品内の人物を結び、双方の認識や物語中の変化を記録します。</p>${RO?'':available.length?`<div class="xh"><select id="rel-target-${i}" aria-label="関係を追加する相手">${options}</select><button class="sec" data-act="reladd" data-i="${i}">関係を追加</button></div>`:'<p class="hint">関係を登録するには、ほかの人物を追加してください。</p>'}<div class="relation-list">${rows}</div>${detail}</section>`;
 };
 const refSel=()=>{const G=[...S.refs.map((g,gi)=>({g,sc:'w',gi})),...(SRD?SRD.refs.map((g,gi)=>({g,sc:'s',gi})):[])];let cur=G.find(x=>x.sc===SEL.r.sc&&x.gi===SEL.r.gi);if(!cur&&G.length){cur=G[0];SEL.r={sc:cur.sc,gi:cur.gi,ii:-1}}const ii=cur&&SEL.r.ii>=0&&SEL.r.ii<(cur.g.items||[]).length?SEL.r.ii:-1;return {G,cur,ii}};
-const refSide=()=>{const {G,cur,ii}=refSel(),q=refQuery.trim(),test=makeFilter("refs",q);return G.map(({g,sc,gi})=>{const on=cur&&cur.sc===sc&&cur.gi===gi,key=sc+":"+g.id,open=!!q||refOpen[key]!==false,items=(g.items||[]).map((it,k)=>({it,k})).filter(x=>test(x.it));if(q&&!items.length)return '';return `<div class="gh"><button class="li lh${on&&ii===-1?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}">${esc(g.name)||'（区分名なし）'}（${q?items.length:(g.items||[]).length}）${sc==='s'?'<span class="badge">共有</span>':''}</button><button class="tg" data-act="reftog" data-s="${sc}" data-g="${gi}" aria-label="区分を${open?'閉じる':'開く'}" aria-expanded="${open}">${open?'▾':'▸'}</button></div>`+(open?items.map(({it,k})=>{const hName=S.chars.filter(c=>(c.keyItems||[]).includes(it.id)).map(c=>c.name||"名前なし").join("、");return `<button class="li sub${on&&ii===k?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}" data-j="${k}"><span class="lt">${esc(it.title)||'資料 '+(k+1)}</span>${hName?`<span class="badge">${esc(hName)}</span>`:''}</button>`}).join(''):'')}).join('')||(q?'<p class="mut">条件に合う項目がありません</p>':'<p class="mut">まだ区分がありません</p>')};
+
+/**
+ * 資料一覧のボタンを作ります。検索中も元の資料番号を使います。
+ * @param {object} it 資料
+ * @param {number} k 区分内の資料番号（0から開始）
+ * @param {string} sc 作品内またはシリーズ共有の区別
+ * @param {number} gi 区分番号
+ * @param {boolean} selected 選択中かどうか
+ * @returns {string} 資料名と人物タグを含むHTML
+ */
+function refItemButton(it, k, sc, gi, selected) {
+  // 人物名に読点が含まれていても、人物ごとに一つのタグにします。
+  const tags = S.chars
+    .filter(c => (c.keyItems || []).includes(it.id))
+    .map(c => `<span class="badge">${esc(c.name || "名前なし")}</span>`)
+    .join("");
+  return `<button class="li sub ref-item${selected ? " on" : ""}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}" data-j="${k}">
+    <span class="lt">${esc(it.title) || "資料 " + (k + 1)}</span>
+    ${tags ? `<span class="ref-tags">${tags}</span>` : ""}
+  </button>`;
+}
+
+
+const refSide=()=>{const {G,cur,ii}=refSel(),q=refQuery.trim(),test=makeFilter("refs",q);return G.map(({g,sc,gi})=>{const on=cur&&cur.sc===sc&&cur.gi===gi,key=sc+":"+g.id,open=!!q||refOpen[key]!==false,items=(g.items||[]).map((it,k)=>({it,k})).filter(x=>test(x.it));if(q&&!items.length)return '';return `<div class="gh"><button class="li lh${on&&ii===-1?' on':''}" data-act="pick" data-t="r" data-s="${sc}" data-g="${gi}">${esc(g.name)||'（区分名なし）'}（${q?items.length:(g.items||[]).length}）${sc==='s'?'<span class="badge">共有</span>':''}</button><button class="tg" data-act="reftog" data-s="${sc}" data-g="${gi}" aria-label="区分を${open?'閉じる':'開く'}" aria-expanded="${open}">${open?'▾':'▸'}</button></div>`+(open?items.map(({it,k})=>{return refItemButton(it, k, sc, gi, on && ii === k);}).join(''):'')}).join('')||(q?'<p class="mut">条件に合う項目がありません</p>':'<p class="mut">まだ区分がありません</p>')};
 const refreshList=()=>{const sl=document.querySelector('.side .list');if(!sl)return;if(tab==='chars')sl.innerHTML=charList();else if(tab==='refs')sl.innerHTML=refSide()};
 let SRD=null;
 // 未取得時の仮データを、取得済みの空のシリーズと区別します。

@@ -881,6 +881,33 @@ div.bx {
   font-size: 13px;
 }
 
+/* 資料名には一行分の幅を確保し、人物タグはその下で折り返します。 */
+.li.ref-item {
+  flex-direction: column;
+  align-items: stretch;
+  flex-shrink: 0;
+  white-space: normal;
+}
+
+.li.ref-item .lt {
+  flex: none;
+  font-weight: 600;
+}
+
+.ref-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* 一人の名前だけで一覧の幅を超えるときは、タグ内でも改行します。 */
+.ref-tags .badge {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .li.on {
   background: var(--accent);
   color: var(--on);
