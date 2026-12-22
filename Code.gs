@@ -111,6 +111,364 @@ function collect_(data, used) {
  * @param {Object} query アプリから送られてきた書き出しリクエスト情報
  * @returns {GoogleAppsScript.Content.TextOutput} 作成結果（URLや名前など）を含むJSONレスポンス
  */
+
+/**
+ * 自動更新する作品ドキュメントを保存する専用フォルダを取得します。
+ * @returns {GoogleAppsScript.Drive.Folder} 保存先フォルダ
+ */
+function autoDocFolder_() {
+  const root = folder_();
+  const folders = root.getFoldersByName("AI参照用");
+  return folders.hasNext() ? folders.next() : root.createFolder("AI参照用");
+}
+
+
+/**
+ * ドキュメント内で使う見出しレベルを取得します。
+ * @param {number} depth データの階層
+ * @returns {GoogleAppsScript.Document.ParagraphHeading} 見出し
+ */
+function autoDocHeading_(depth) {
+  if (depth <= 1) return DocumentApp.ParagraphHeading.HEADING1;
+  if (depth === 2) return DocumentApp.ParagraphHeading.HEADING2;
+  return DocumentApp.ParagraphHeading.HEADING3;
+}
+
+
+/**
+ * 作品データ内の項目名を読みやすい日本語へ変換します。
+ * @param {string} key データ項目名
+ * @returns {string} 表示用ラベル
+ */
+function autoDocLabel_(key) {
+  const labels = {
+    ov: "作品概要", plot: "プロット", pl: "構成案", scenes: "箱書き",
+    chars: "人物", refs: "資料", fs: "伏線", memos: "メモ",
+    goal: "主人公の目的", notes: "作品メモ", logline: "ログライン",
+    theme: "テーマ", anti: "アンチテーゼ", tcj: "天地人",
+    want: "欲望", thru: "貫通行動", conflict: "障害",
+    ending: "定着・余韻", ki: "起", sho: "承", ten: "転",
+    ketsu: "結", lv: "箱の種類", part: "構成区分",
+    role: "役割", event: "出来事", place: "場所", time: "時間",
+    emv: "感情の動き", memo: "メモ", text: "本文", name: "名前",
+    ruby: "ふりがな", grp: "区分", voice: "声優", line: "主なセリフ",
+    secret: "秘密", status: "進捗", cids: "登場人物",
+    title: "タイトル", body: "内容", note: "メモ", plant: "張る場面",
+    pay: "回収場面", texts: "テキスト", k: "項目", v: "内容",
+    keyItems: "キーアイテム", aims: "人物ごとの望むこと",
+    extra: "その他の設定", imgTitles: "画像タイトル", method: "構成法",
+    cg: "人物グループ", relationships: "人物関係"
+  };
+  return labels[key] || key;
+}
+
+
+/**
+ * 関連する人物IDを人物名へ変換します。
+ * @param {Array} ids 人物ID一覧
+ * @param {Object} data 作品データ
+ * @returns {Array} 人物名一覧
+ */
+function autoDocCharacterNames_(ids, data) {
+  const characters = data.chars || [];
+  return (ids || []).map(function (id) {
+    const character = characters.find(function (item) { return item.id === id; });
+    return character ? (character.name || "名前なし") : "";
+  }).filter(String);
+}
+
+
+/**
+ * 関連する場面IDを箱書きの名称へ変換します。
+ * @param {Array} ids 小箱ID一覧
+ * @param {Object} data 作品データ
+ * @returns {Array} 箱書き名称一覧
+ */
+function autoDocSceneNames_(ids, data) {
+  const scenes = data.scenes || [];
+  return (ids || []).map(function (id) {
+    const scene = scenes.find(function (item) { return item.id === id; });
+    return scene ? (scene.title || scene.place || "小箱") : "";
+  }).filter(String);
+}
+
+
+/**
+ * 関連する資料IDを資料名へ変換します。
+ * @param {Array} ids 資料ID一覧
+ * @param {Object} data 作品データ
+ * @returns {Array} 資料名一覧
+ */
+function autoDocItemNames_(ids, data) {
+  const groups = data.refs || [];
+  const items = [];
+  groups.forEach(function (group) {
+    (group.items || []).forEach(function (item) { items.push(item); });
+  });
+  return (ids || []).map(function (id) {
+    const item = items.find(function (candidate) { return candidate.id === id; });
+    return item ? (item.title || "名前なし") : "";
+  }).filter(String);
+}
+
+
+/**
+ * データ項目を読みやすい段落としてGoogleドキュメントへ追加します。
+ * @param {GoogleAppsScript.Document.Body} body ドキュメント本文
+ * @param {string} key 項目名
+ * @param {*} value 項目値
+ * @param {number} depth データの階層
+ * @param {Object} data 作品データ全体
+ */
+function appendAutoDocValue_(body, key, value, depth, data) {
+  if (value === null || value === undefined || value === "") return;
+  if (key === "id" || key === "pid" || key === "sid" || key === "imgs") return;
+
+  const label = autoDocLabel_(key);
+  if (key === "lv") {
+    const levelNames = { 1: "大箱", 2: "中箱", 3: "小箱" };
+    body.appendParagraph(label + "：" + (levelNames[value] || value));
+    return;
+  }
+  if (key === "status") {
+    const statusNames = { "": "未着手", draft: "下書き", done: "推敲済み" };
+    body.appendParagraph(label + "：" + (statusNames[value] || value));
+    return;
+  }
+  if (key === "cids") {
+    const names = autoDocCharacterNames_(value, data);
+    if (names.length) body.appendParagraph(label + "：" + names.join("、"));
+    return;
+  }
+  if (key === "plant" || key === "pay") {
+    const scenes = autoDocSceneNames_(value, data);
+    if (scenes.length) body.appendParagraph(label + "：" + scenes.join("、"));
+    return;
+  }
+  if (key === "keyItems") {
+    const names = autoDocItemNames_(value, data);
+    if (names.length) body.appendParagraph(label + "：" + names.join("、"));
+    return;
+  }
+  if (key === "imgTitles" && typeof value === "object") {
+    const names = Object.keys(value).map(function (id) { return value[id]; }).filter(String);
+    if (names.length) body.appendParagraph(label + "：" + names.join("、"));
+    return;
+  }
+  if (key === "aims" && typeof value === "object") {
+    Object.keys(value).forEach(function (id) {
+      const character = (data.chars || []).find(function (item) { return item.id === id; });
+      if (value[id]) body.appendParagraph((character ? character.name : "人物") + "が望むこと：" + value[id]);
+    });
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    value.forEach(function (item, index) {
+      if (item && typeof item === "object") {
+        const itemTitle = item.title || item.name || item.label || item.place || item.role || "";
+        const heading = body.appendParagraph(label + " " + (itemTitle || (index + 1)));
+        heading.setHeading(autoDocHeading_(depth + 1));
+        Object.keys(item).forEach(function (childKey) {
+          if (childKey === "title" && itemTitle === item.title) return;
+          if (childKey === "name" && itemTitle === item.name) return;
+          if (childKey === "label" && itemTitle === item.label) return;
+          appendAutoDocValue_(body, childKey, item[childKey], depth + 2, data);
+        });
+      } else {
+        appendAutoDocValue_(body, key, item, depth + 1, data);
+      }
+    });
+    return;
+  }
+
+  if (typeof value === "object") {
+    const heading = body.appendParagraph(label);
+    heading.setHeading(autoDocHeading_(depth));
+    Object.keys(value).forEach(function (childKey) {
+      appendAutoDocValue_(body, childKey, value[childKey], depth + 1, data);
+    });
+    return;
+  }
+
+  body.appendParagraph(label + "：" + String(value));
+}
+
+
+/**
+ * 設定・構成に使う項目だけを取り出します。同期用の原本は変更しません。
+ * @param {Object} source 本文や管理情報も含む作品データ
+ * @returns {Object} 参照用文書に含めるデータ
+ */
+function referenceData_(source) {
+  const data = { title: source.title };
+  // ov.goal は主人公の目的です。執筆目標の source.goal とは区別します。
+  for (const key of ["ov", "plot", "pl", "method", "scenes", "chars", "cg", "relationships", "refs", "fs"]) {
+    if (source[key] === undefined) continue;
+    data[key] = source[key];
+  }
+  // 本文（text）や執筆状況（status）が混入しないよう、箱書きの項目を指定します。
+  data.scenes = (source.scenes || []).map(function (scene) {
+    const box = {};
+    for (const key of ["id", "pid", "lv", "part", "title", "place", "time", "chars", "cids", "event", "memo", "role", "emv", "aims"]) {
+      if (scene[key] !== undefined) box[key] = scene[key];
+    }
+    return box;
+  });
+  return data;
+}
+
+
+/**
+ * エディタから手動実行する接続診断です。作品本文の出力や文書の変更はしません。
+ * 既存の参照用文書がある場合は末尾位置だけを読んで空の文書を検出します。
+ */
+function checkReferenceDocs() {
+  if (typeof Docs === "undefined") throw new Error("サービスに Google Docs API を追加してください");
+  const props = PropertiesService.getScriptProperties().getProperties();
+  const keys = Object.keys(props).filter(key => key.startsWith("AUTO_DOC_ID_") || key.startsWith("AUTO_DOC_DRAFT_"));
+  if (!keys.length) {
+    console.log("登録済みの参照用文書がないため、読み取り確認は未実施です。");
+    return;
+  }
+  for (const key of keys) {
+    const result = Docs.Documents.get(props[key], { fields: "body(content(endIndex))" });
+    const parts = result.body.content;
+    console.log(key + " の文書の長さ（UTF-16単位） " + (parts[parts.length - 1].endIndex - 2));
+  }
+}
+
+
+/** 旧形式の文書も、次の同期で一度だけ設定・構成用に更新します。 */
+function referenceVersion_(updated) {
+  return "outline-v3-" + updated;
+}
+
+
+/**
+ * 作品の最新データでGoogleドキュメントを新規作成または更新します。
+ * @param {string} id 作品ID
+ * @param {Object} data 作品データ
+ * @param {number} updated サーバー側の更新日時
+ * @returns {Object|null} ドキュメントURL
+ */
+function upsertAutoDoc_(id, data, updated) {
+  if (!data || id === "index" || id.indexOf("sr") === 0) return null;
+  data = referenceData_(data);
+
+  const properties = PropertiesService.getScriptProperties();
+  const safeId = String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+  const idKey = "AUTO_DOC_ID_" + safeId;
+  const versionKey = "AUTO_DOC_UPDATED_" + safeId;
+  const version = referenceVersion_(updated);
+  let docId = properties.getProperty(idKey);
+  const title = String(data.title || "（無題）").slice(0, 150) + "（創作ノート・自動更新）";
+  if (typeof Docs === "undefined") {
+    throw new Error("Apps ScriptのサービスにGoogle Docs API（識別子 Docs）を追加してください");
+  }
+  const draftKey = "AUTO_DOC_DRAFT_" + safeId;
+  let stage = "設定・構成の変換";
+  // 先にメモリ上で全文を組み立てます。項目の変換に失敗しても旧本文は残ります。
+  const lines = [];
+  const headings = [];
+  const body = {
+    /** 改行を含む本文でも見出しの位置を記録します。 */
+    appendParagraph(text) {
+      const index = lines.length;
+      for (const line of String(text).split(/\r\n?|\n/)) lines.push(line);
+      return {
+        setHeading(style) { headings.push({ index, style }); }
+      };
+    }
+  };
+  body.appendParagraph(String(data.title || "（無題）")).setHeading(DocumentApp.ParagraphHeading.TITLE);
+  body.appendParagraph("創作ノートの設定・構成を自動更新する参照用文書です。");
+  body.appendParagraph("文書更新日時：" + Utilities.formatDate(new Date(Number(updated) || Date.now()), "Asia/Tokyo", "yyyy/MM/dd HH:mm"));
+  Object.keys(data).forEach(function (key) {
+    if (key !== "title") {
+      appendAutoDocValue_(body, key, data[key], 1, data);
+    }
+  });
+  // 段落ごとのサービス呼び出しを避け、見出しは文字で表現します。
+  const styles = DocumentApp.ParagraphHeading;
+  for (const { index, style } of headings) {
+    const prefix = style === styles.TITLE ? "" : style === styles.HEADING1 ? "■ " :
+      style === styles.HEADING2 ? "◆ " : "◇ ";
+    lines[index] = prefix + lines[index];
+  }
+  const content = lines.join("\n").replace(/[\u0000-\u0008\u000b-\u001f\ue000-\uf8ff]/g, "");
+  try {
+    stage = "既存文書の確認";
+    // 開けないだけで別文書を作らず、未完成の新規文書も次回は同じIDで再開します。
+    const published = docId;
+    docId = properties.getProperty(draftKey) || published;
+    if (docId && DriveApp.getFileById(docId).isTrashed()) docId = null;
+    if (!docId) {
+      stage = "文書の作成";
+      docId = Docs.Documents.create({ title }).documentId;
+      properties.setProperty(draftKey, docId);
+    }
+    const file = DriveApp.getFileById(docId);
+    if (docId !== published) {
+      stage = "AI参照用フォルダへの移動";
+      file.moveTo(autoDocFolder_());
+    }
+    stage = "文書の版と長さの取得";
+    const fields = "revisionId,body(content(endIndex))";
+    const before = Docs.Documents.get(docId, { fields });
+    const parts = before.body.content;
+    const endIndex = parts[parts.length - 1].endIndex - 1;
+    if (docId === published && properties.getProperty(versionKey) === version &&
+        endIndex === content.length + 1) return { url: file.getUrl() };
+    const requests = [];
+    // 文末の改行はDocsの必須要素です。削除と挿入は同一の更新要求にまとめます。
+    if (endIndex > 1) {
+      requests.push({ deleteContentRange: { range: { startIndex: 1, endIndex } } });
+    }
+    requests.push({ insertText: { location: { index: 1 }, text: content } });
+    stage = "本文の一括更新";
+    Docs.Documents.batchUpdate({
+      writeControl: { requiredRevisionId: before.revisionId }, requests
+    }, docId);
+    stage = "保存結果の確認";
+    const after = Docs.Documents.get(docId, { fields }).body.content;
+    if (after[after.length - 1].endIndex !== content.length + 2) {
+      throw new Error("保存後の文字数が一致しません");
+    }
+    if (file.getName() !== title) file.setName(title);
+    const url = file.getUrl();
+    stage = "文書リンクの登録";
+    properties.setProperties({ [idKey]: docId, [versionKey]: version });
+    properties.deleteProperty(draftKey);
+    return { url };
+  } catch (error) {
+    throw new Error(stage + "で失敗しました。" + String(error.message || error).slice(0, 160));
+  }
+}
+
+
+/**
+ * 削除された作品に対応する自動更新ドキュメントをゴミ箱へ移します。
+ * @param {string} id 作品ID
+ */
+function trashAutoDoc_(id) {
+  if (id === "index" || id.indexOf("sr") === 0) return;
+  const properties = PropertiesService.getScriptProperties();
+  const safeId = String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+  const idKey = "AUTO_DOC_ID_" + safeId;
+  const versionKey = "AUTO_DOC_UPDATED_" + safeId;
+  const docId = properties.getProperty(idKey);
+  if (docId) {
+    try {
+      DriveApp.getFileById(docId).setTrashed(true);
+    } catch (e) {
+      // 既に削除されたドキュメントは、そのまま整理を続けます。
+    }
+  }
+  properties.deleteProperty(idKey);
+  properties.deleteProperty(versionKey);
+}
+
 function exportOp_(query) {
   try {
     // 保存先のメインフォルダを取得します
@@ -330,6 +688,48 @@ function doPost(e) {
     return exportOp_(query);
   }
 
+  // 同じ作品だけ重複更新を防ぎ、別作品の書き込みは待たせません。
+  if (query.op === "mirror") {
+    const ticket = reserveDoc_(id);
+    if (!ticket) return out_({ ok: false, error: "busy" });
+    try {
+      const files = folder_().getFilesByName(id + ".json");
+      if (!files.hasNext()) return out_({ ok: false, error: "missing" });
+      const file = files.next();
+      const saved = JSON.parse(file.getBlob().getDataAsString("UTF-8"));
+      const doc = upsertAutoDoc_(id, saved.data, saved.updated);
+      if (file.isTrashed()) {
+        trashAutoDoc_(id);
+        return out_({ ok: false, error: "missing" });
+      }
+      return out_({ ok: true, docUrl: doc ? doc.url : "", updated: saved.updated });
+    } catch (error) {
+      console.error("参照用文書の更新エラー", String(error.message || error));
+      // HTMLのエラー画面ではなく、アプリが表示できる形で原因を返します。
+      return out_({ ok: false, error: "document", detail: String(error.message || error).slice(0, 200) });
+    } finally {
+      releaseDoc_(ticket);
+    }
+  }
+
+  // 読み取り専用の画像取得は、作品保存のロックを占有しません。
+  if (query.op === "images" && Array.isArray(query.ids)) {
+    const folder = folder_();
+    const images = [];
+    let size = 0;
+    for (const imageId of query.ids.slice(0, 6)) {
+      if (typeof imageId !== "string" || !/^[A-Za-z0-9_-]+$/.test(imageId)) {
+        return out_({ ok: false, error: "bad id" });
+      }
+      const files = folder.getFilesByName("img_" + imageId + ".txt");
+      const data = files.hasNext() ? files.next().getBlob().getDataAsString("UTF-8") : "";
+      images.push(data);
+      size += data.length;
+      if (size >= 3000000) break;
+    }
+    return out_({ ok: true, images });
+  }
+
   // 同時に複数の端末から書き込みが衝突してデータが壊れるのを防ぐため、スクリプトロックを取得します
   const lock = LockService.getScriptLock();
   lock.waitLock(20000); // 最大20秒間ロックを待機
@@ -486,43 +886,34 @@ function doPost(e) {
       if (targetFile) {
         targetFile.setTrashed(true);
       }
+      trashAutoDoc_(id);
       return out_({
         ok: true
       });
     }
 
-    // 更新日時の確認 (stat)
-    // ファイルの説明欄（description）にタイムスタンプを保存しているため、中身を開かずに高速確認できます
-    if (query.op === "stat" && targetFile) {
-      const descriptionTimestamp = Number(targetFile.getDescription());
-      if (descriptionTimestamp) {
-        return out_({
-          ok: true,
-          updated: descriptionTimestamp
-        });
-      }
-    }
-
-    // ファイルが存在する場合は内容を読み込んで解析します
-    const currentData = targetFile
+    // 新しいアプリには変更分を同じ応答で返し、再問い合わせを省きます。
+    const checking = query.op === "stat";
+    const timestamp = checking && targetFile ? Number(targetFile.getDescription()) : 0;
+    const unchanged = timestamp && timestamp === query.known;
+    const currentData = targetFile && !unchanged
       ? JSON.parse(targetFile.getBlob().getDataAsString("UTF-8"))
       : null;
 
-    // ファイルの説明欄が読めなかった場合のフォールバック（ファイルの中身から updated を取得）
-    if (query.op === "stat") {
-      return out_({
-        ok: true,
-        updated: currentData ? currentData.updated : 0
-      });
-    }
-
-    // 作品データの取得 (get)
-    if (query.op === "get") {
-      return out_({
-        ok: true,
-        updated: currentData ? currentData.updated : 0,
-        data: currentData ? currentData.data : null
-      });
+    if (checking || query.op === "get") {
+      const updated = unchanged ? timestamp : currentData ? currentData.updated : 0;
+      const result = { ok: true, updated: updated };
+      if (!unchanged && (!checking || query.known !== undefined)) {
+        result.data = currentData ? currentData.data : null;
+      }
+      if (updated && id !== "index" && !id.startsWith("sr")) {
+        const props = PropertiesService.getScriptProperties();
+        const docId = props.getProperty("AUTO_DOC_ID_" + id);
+        if (docId) result.docUrl = "https://docs.google.com/document/d/" + docId + "/edit";
+        // アプリを閉じて文書更新が中断された場合も、次回の同期で追いつきます。
+        result.docPending = !docId || props.getProperty("AUTO_DOC_UPDATED_" + id) !== referenceVersion_(updated);
+      }
+      return out_(result);
     }
 
     // 作品データの保存 (put)
@@ -555,9 +946,50 @@ function doPost(e) {
           .setDescription(String(now));
       }
 
+      // 前の版の文書が完成済みで設定・構成が同じなら、本文の保存だけで完了します。
+      // 比較に失敗しても、すでに成功した作品保存には影響させません。
+      if (currentData && id !== "index" && !id.startsWith("sr")) {
+        try {
+          const props = PropertiesService.getScriptProperties();
+          const key = "AUTO_DOC_UPDATED_" + id;
+          const docId = props.getProperty("AUTO_DOC_ID_" + id);
+          if (docId && props.getProperty(key) === referenceVersion_(currentData.updated) &&
+              JSON.stringify(referenceData_(currentData.data)) === JSON.stringify(referenceData_(query.data))) {
+            props.setProperty(key, referenceVersion_(now));
+            return out_({ ok: true, updated: now, docPending: false,
+              docUrl: "https://docs.google.com/document/d/" + docId + "/edit" });
+          }
+        } catch (error) {
+          console.warn("参照用文書の差分を確認できなかったため、通常の更新を行います。");
+        }
+      }
+
+      // 旧アプリからの保存では従来どおり文書の完成まで待ちます。
+      if (query.deferDoc) {
+        return out_({ ok: true, updated: now, docPending: id !== "index" && !id.startsWith("sr") });
+      }
+
+      let mirror = null;
+      let docError = "";
+      try {
+        if (id !== "index" && !id.startsWith("sr")) {
+          const ticket = reserveDoc_(id);
+          if (!ticket) throw new Error("参照用文書は更新待ちです");
+          try {
+            mirror = upsertAutoDoc_(id, query.data, now);
+          } finally {
+            releaseDoc_(ticket);
+          }
+        }
+      } catch (e) {
+        docError = String(e && e.message ? e.message : e).slice(0, 300);
+      }
+
       return out_({
         ok: true,
-        updated: now
+        updated: now,
+        docUrl: mirror ? mirror.url : "",
+        docError: docError
       });
     }
 
@@ -569,6 +1001,42 @@ function doPost(e) {
 
   } finally {
     // 処理が終わったら必ずロックを解放して、他の通信を受け入れられるようにします
+    lock.releaseLock();
+  }
+}
+
+
+/**
+ * 作品ごとの更新予約を登録します。共通ロックは予約の読み書き中だけ使います。
+ * @param {string} id 作品ID
+ * @returns {Object|null} 予約情報。すでに処理中なら null
+ */
+function reserveDoc_(id) {
+  const lock = LockService.getUserLock();
+  if (!lock.tryLock(1500)) return null;
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const key = "AUTO_DOC_RUNNING_" + id;
+    const now = Date.now();
+    if (Number(props.getProperty(key)) > now) return null;
+    // 強制終了で予約が残っても、次の更新を永久に止めないようにします。
+    const expires = String(now + 7 * 60 * 1000);
+    props.setProperty(key, expires);
+    return { key, expires };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+/** 自分が登録した予約だけを解除し、後続の処理の予約を保護します。 */
+function releaseDoc_(ticket) {
+  const lock = LockService.getUserLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (props.getProperty(ticket.key) === ticket.expires) props.deleteProperty(ticket.key);
+  } finally {
     lock.releaseLock();
   }
 }
