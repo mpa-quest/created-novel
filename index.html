@@ -314,7 +314,16 @@ function syncLabel(id) {
 }
 
 
-const touch=id=>{if(ST.cfg){edits.set(id,(edits.get(id)||0)+1);ST.dirty[id]=true;stSave();clearTimeout(pt);pt=setTimeout(syncDirty,3000)}};
+/** 同期設定を一時的に外した端末でも、以前同期した作品の編集を忘れないようにします。 */
+const touch = id => {
+  if (!ST.cfg && !ST.srv[id]) return;
+  edits.set(id, (edits.get(id) || 0) + 1);
+  ST.dirty[id] = true;
+  stSave();
+  if (!ST.cfg) return;
+  clearTimeout(pt);
+  pt = setTimeout(syncDirty, 3000);
+};
 let pst=null;
 const flushPersist=()=>{if(pst){clearTimeout(pst);pst=null;persist()}};
 const save=()=>{stampLocal(WL.cur);if(!pst)pst=setTimeout(()=>{pst=null;persist()},400);touch(WL.cur);updateIndicator();return true};
@@ -369,8 +378,8 @@ const wname=id=>{const w=WL.list.find(x=>x.id===id);return (w&&w.name)||'（無�
 const push = async (id, force) => {
   id = id || WL.cur;
   if (!ST.cfg) return;
-  // 一覧更新時に保持した端末固有の項目は、競合の解決まで自動送信しません。
-  if (id === "index" && !force && conflicts.has(id)) return setStat(conflictMsg(id));
+  // 競合が判明した後は、利用者が明示的に上書きを選ぶまで自動送信を止めます。
+  if (!force && conflicts.has(id)) return setStat(conflictMsg(id));
   setStat(syncLabel(id) + "の送信準備中");
   try {
     const revision = edits.get(id);
@@ -452,10 +461,20 @@ const pullDoc = async (id, force) => {
   if(!r.data){if(force)return setStat("受信できるデータがありません");await push(id,false);return}
   const dirty=ST.dirty[id]||((ST.srv[id]||0)===0&&await localHas(id));
   if(force && revision !== edits.get(id)) return setStat(conflictMsg(id));
-  if(force||(!dirty&&r.updated>(ST.srv[id]||0))){await applyDoc(id,r.data);
+  if(force||(!dirty&&r.updated>(ST.srv[id]||0))){
+    const beforeApply = edits.get(id);
+    await applyDoc(id,r.data);
     // 受信した版の画像は送信済みです。本文の編集だけで原本を読み直さないようにします。
     for(const iid of wcImageIds(r.data))ST.up[iid]=1;
-    ST.srv[id]=r.updated;ST.remote[id]=r.updated;conflicts.delete(id);ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
+    ST.srv[id] = r.updated;
+    ST.remote[id] = r.updated;
+    conflicts.delete(id);
+    // 画像の読み込み中に行われた新しい編集は次の送信に残します。
+    ST.dirty[id] = beforeApply !== edits.get(id);
+    stSave();
+    refreshSaveDates();
+    setStat(ST.dirty[id] ? "未送信の変更があります" : "同期済み");
+  }
   else if(dirty&&r.updated!==(ST.srv[id]||0)){
     const localData=await getData(id);
     if(JSON.stringify(localData)===JSON.stringify(r.data)){ST.srv[id]=r.updated;ST.remote[id]=r.updated;conflicts.delete(id);ST.dirty[id]=false;stSave();refreshSaveDates();setStat('同期済み')}
@@ -494,7 +513,32 @@ const owners=(d=S)=>[...d.chars,...(d.refs||[]).flatMap(g=>g.items||[])];
 const refIds=(d=S,world=true)=>{const s=new Set(world?wcImageIds(d):[]);owners(d).forEach(o=>(o.imgs||[]).forEach(u=>s.add(u)));return [...s]};
 const newId=()=>'i'+Math.random().toString(36).slice(2,9)+Date.now().toString(36);
 const migImgs=async()=>{let ch=false;for(const o of owners()){if(!o.imgs)continue;for(let k=0;k<o.imgs.length;k++){const u=o.imgs[k];if(typeof u==='string'&&u.startsWith('data:')){const id=newId();IMG[id]=u;try{await kvSet('I:'+id,u)}catch(e){}o.imgs[k]=id;ch=true}}}if(ch)persist()};
-const loadImgs=async()=>{if(ST.nk)return;for(const id of allIds()){if(!IMG[id]){try{const v=await kvGet('I:'+id);if(v)IMG[id]=v}catch(e){}}}};
+/** 画像ごとに接続を作らず、未読の画像を同じ読み取り専用の取引で取得します。 */
+const loadImgs = async () => {
+  if (ST.nk) return;
+  const ids = allIds().filter(id => !IMG[id]);
+  if (!ids.length) return;
+  let db;
+  try {
+    db = await idb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readonly");
+      const store = tx.objectStore("kv");
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+      for (const id of ids) {
+        const request = store.get("I:" + id);
+        request.onsuccess = () => {
+          if (request.result && !IMG[id]) IMG[id] = request.result;
+        };
+      }
+    });
+  } catch {
+    // 読み込めなかった画像は従来どおり表示時や同期時に再取得します。
+  } finally {
+    db?.close();
+  }
+};
 const setImg=id=>document.querySelectorAll('img[data-iid="'+id+'"]').forEach(im=>{im.src=IMG[id]});
 
 
@@ -1831,9 +1875,40 @@ document.addEventListener('click',async e=>{if(e.relationHandled)return;document
     try{const j=JSON.parse(m);if(j.format==="sousaku-library-1"){alert("全作品のバックアップは「全作品のバックアップ」欄から復元してください。");return}const im=j._imgs||{};delete j._imgs;for(const id in im){IMG[id]=im[id];try{await kvSet('I:'+id,im[id])}catch(x){}}S=Object.assign(blank(),j);migrate();await migImgs();save();tab='ov';render()}catch(x){b.textContent='読み込めませんでした。文字列を確認してください'}}
 });
 document.addEventListener('change',async e=>{const t=e.target;if(t.dataset&&t.dataset.rel!==undefined&&t.dataset.rt!==undefined&&t.dataset.rfield){const rel=(S.relationships||[]).find(x=>x.id===t.dataset.rel),turn=rel&&(rel.turns||[])[+t.dataset.rt];if(turn){if(t.dataset.rfield==='tagsText')turn.tags=t.value.split(/[、,]/).map(tag=>tag.trim()).filter(Boolean);turn[t.dataset.rfield]=t.value;save()}return}if(t.dataset&&t.dataset.relTag!==undefined){const n=t.dataset.relTag.indexOf('.'),id=t.dataset.relTag.slice(0,n),tag=t.dataset.relTag.slice(n+1),rel=(S.relationships||[]).find(x=>x.id===id);if(rel){rel.tags=rel.tags||[];rel.tags=t.checked?[...new Set([...rel.tags,tag])]:rel.tags.filter(x=>x!==tag);save();render()}return}if(t.dataset&&t.dataset.rscene!==undefined){const n=t.dataset.rscene.indexOf('.'),id=t.dataset.rscene.slice(0,n),sid=t.dataset.rscene.slice(n+1),rel=(S.relationships||[]).find(x=>x.id===id);if(rel){rel.sceneIds=rel.sceneIds||[];rel.sceneIds=t.checked?[...new Set([...rel.sceneIds,sid])]:rel.sceneIds.filter(x=>x!==sid);save();render()}return}if(t.dataset&&t.dataset.rimage!==undefined){const n=t.dataset.rimage.indexOf('.'),id=t.dataset.rimage.slice(0,n),imageId=t.dataset.rimage.slice(n+1),rel=(S.relationships||[]).find(x=>x.id===id);if(rel){rel.imageIds=rel.imageIds||[];rel.imageIds=t.checked?[...new Set([...rel.imageIds,imageId])]:rel.imageIds.filter(x=>x!==imageId);save();render()}return}if(t.dataset&&t.dataset.sceneFilter!==undefined){SEL.scenePart=t.value;const visible=S.scenes.filter(s=>t.value===''||String(scenePartOf(s))===t.value);if(!visible.some(s=>s.id===SEL.scene))SEL.scene=visible.length?visible[0].id:null;render();return}if(t.dataset&&t.dataset.w){switchTo(t.value);return}if(t.dataset&&t.dataset.ws!==undefined){setWorkSeries(t.value);return}if(t.dataset&&t.dataset.sf){toggleField(t.dataset.sf,t.checked);return}if(t.dataset&&t.dataset.nk){ST.nk=t.checked;stSave();render();return}if(t.dataset&&t.dataset.cp!==undefined){toggleCp(+t.dataset.cp,t.dataset.cid,t.checked);return}if(t.dataset&&t.dataset.r&&t.dataset.rk){const [sc,c,i]=t.dataset.r.split('.');R(sc)[+c].items[+i][t.dataset.rk]=t.value;touchR(sc);render();return}if(t.type!=='file'||!t.dataset.t)return;const o=tgt(t.dataset.t);o.imgs=o.imgs||[];for(const f of t.files){try{const u=await shrink(f),id=newId();IMG[id]=u;kvSet('I:'+id,u).catch(()=>warn(true));o.imgs.push(id)}catch(x){}}savesc(t.dataset.t);render();});
-async function init(){let d=null,wl=null;try{wl=await kvGet('WL')}catch(e){}if(wl&&wl.list&&wl.list.length)WL=wl;else wl=null;try{d=await kvGet('S:'+WL.cur)}catch(e){}if(!d&&!wl){try{d=await kvGet('S')}catch(e){}}
-  if(d){S=Object.assign(blank(),d);migrate()}if(!wl&&S.title)WL.list[0].name=S.title;persist();persistWL();
-  WL.series=WL.series||[];await loadSR();if(SRD&&migrateKeyItems(SRD.refs))saveSR();cleanKeyItemLinks();applyShared();save();await migImgs();await loadImgs();
+/** 起動時は既存の未送信状態を引き継ぎ、読み込み自体を編集として扱いません。 */
+async function init() {
+  let work, library;
+  try {
+    library = await kvGet("WL");
+    if (library?.list?.length) WL = library;
+    else library = null;
+    work = await kvGet("S:" + WL.cur);
+    if (!work && !library) work = await kvGet("S");
+  } catch {
+    // 読み取り失敗を初回起動と取り違えて、空の作品で上書きしないようにします。
+    setStat("端末データを読み込めません。再読み込みしてください。");
+    return;
+  }
+  const previous = JSON.stringify(work);
+  if (work) {
+    S = Object.assign(blank(), work);
+    migrate();
+  }
+  if (!library && S.title) WL.list[0].name = S.title;
+  const needsLibrary = !library || !WL.series;
+  WL.series ||= [];
+  if (needsLibrary) persistWL();
+  const hasSeries = await loadSR();
+  const movedItems = SRD && migrateKeyItems(SRD.refs);
+  if (movedItems) saveSR();
+  if (!curSid() || hasSeries) cleanKeyItemLinks();
+  applyShared();
+  await migImgs();
+  // 初回作成・旧形式の変換は端末へ保存します。通常の起動では更新日時も変えません。
+  if (!library || previous !== JSON.stringify(S)) await persist();
+  // 共有資料から作品に持ち主情報を移した場合のみ、両方のデータを同期します。
+  if (movedItems) touch(WL.cur);
+  await loadImgs();
   try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
   render();setStat(ST.cfg?'接続中…':'同期は未設定です');pull();
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});window.addEventListener('pagehide',flushPersist);document.addEventListener('visibilitychange',()=>{if(document.hidden)flushPersist()});
