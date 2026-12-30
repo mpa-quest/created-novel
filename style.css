@@ -2108,3 +2108,25 @@ dialog::backdrop { background: rgb(0 0 0 / 40%); }
 .drive-search-actions #find-check { margin-top: 0; }
 #find-catalog { max-width: 100%; white-space: normal; }
 
+
+/* 世界観の一覧と編集画面。狭い端末では一列に折り返します。 */
+dialog.wc { width:min(94vw,920px); padding:clamp(10px,2vw,24px); }
+.wc { overflow-wrap:anywhere; }
+.wc .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-block:10px; }
+.wc button { white-space:normal; max-width:100%; min-height:36px; }
+.wc input,.wc select,.wc textarea,.wc fieldset,.wc .f { max-width:100%; min-width:0; box-sizing:border-box; }
+.wc fieldset,.wc-master,.wc-row { margin-block:10px; padding:10px; border:1px solid var(--line); border-radius:10px; }
+.wc legend,.wc summary { color:var(--accent); font-weight:bold; }
+.wc summary { cursor:pointer; padding-block:10px; }
+.wc-grid,.wc-check { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr)); gap:10px; }
+.wc-check { max-height:220px; overflow:auto; }
+.wc-check label { padding:6px; }
+.wc input[type=checkbox] { width:auto; }
+.wc-branch { margin:8px 0 0 min(2vw,18px); padding-left:6px; border-left:2px solid var(--line); }
+.wc-row { display:flex; gap:14px; align-items:center; }
+.wc img { width:min(135px,32%); aspect-ratio:4/3; object-fit:contain; background:var(--bg); border-radius:8px; }
+.wc-gallery .wc-row { display:block; margin:0; }
+.wc-gallery img,.wc img.wc-full { width:100%; }
+.wc img.wc-full { aspect-ratio:auto; }
+.wc footer { position:sticky; bottom:0; background:var(--surface); padding:10px; border-top:1px solid var(--line); }
+.wc pre { white-space:pre-wrap; }

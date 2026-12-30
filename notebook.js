@@ -30,7 +30,7 @@ function updateIndicator() {
   }
   const local = failedWrites.size ? "端末保存失敗" : pst || pendingWrites ? "自動保存中" : "端末保存済み";
   const remote = conflicts.size ? "競合中・確認" : started ? "同期中" :
-    ST.cfg && Object.values(ST.dirty).some(Boolean) ? "同期待ち" : "保存";
+    ST.cfg && Object.values(ST.dirty).some(Boolean) ? "同期待ち " + Object.values(ST.dirty).filter(Boolean).length + "件" : "保存";
   byId("state").textContent = local + " ｜ " + remote;
   byId("state").classList.toggle("armed", !!conflicts.size || failedWrites.size);
 }
@@ -188,6 +188,7 @@ async function restoreLibrary(file) {
       imageIds.set(old,key);
       if (a.images[old]) rows.push(["I:" + key,a.images[old]]);
     }
+    wcImageIds(data,imageIds);
     for (const owner of owners(data)) {
       if (owner.imgs) owner.imgs = owner.imgs.map(key => imageIds.get(key));
       if (owner.imgTitles) owner.imgTitles = Object.fromEntries(Object.entries(owner.imgTitles)
@@ -248,6 +249,9 @@ function openConflicts() {
 
 
 byId("state").onclick = () => {
+  if (failedWrites.has("S:" + WL.cur) && !pendingWrites) {
+    if (confirm("この作品を端末に保存できませんでした。空き容量を確認し、再試行しますか？")) return persist();
+  }
   if (conflicts.size) return openConflicts();
   tab = "io";
   render();
