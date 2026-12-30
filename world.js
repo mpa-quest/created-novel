@@ -559,6 +559,7 @@ async function wcAction(b){
     render();return;
   }
   if(act==="jump")return wcClose()&&wcStart(wcFind(wcData().entries,id));
+  if(act==="bundle")return rpOpen("world:"+x.id,x);
   if(act==="export")return wcOutput(x);
   if(act==="original"||act==="download"){
     const src=await wcOriginal(id);

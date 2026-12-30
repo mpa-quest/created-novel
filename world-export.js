@@ -6,7 +6,7 @@ const wcParts=["設定本文","美術設定画像","人物・モデル・容姿�
 
 /** 確定前の設定や候補・旧版画像は明示的に選択した場合だけ含めます。 */
 function wcOutputPanel(x){
-  return `<details><summary>参考資料パッケージ</summary><div class="wc-check">${[...wcParts,"候補・旧版も含める","未確定の設定も含める"].map((l,i)=>`<label><input type="checkbox" data-part="${i}" ${i<wcParts.length?"checked":""}> ${l}</label>`).join("")}</div>
+  return `${wcBtn("bundle","参考資料をまとめて出力")}<details><summary>この設定の簡易出力</summary><div class="wc-check">${[...wcParts,"候補・旧版・採用状態不明も含める","未確定の設定も含める"].map((l,i)=>`<label><input type="checkbox" data-part="${i}" ${i<wcParts.length?"checked":""}> ${l}</label>`).join("")}</div>
   <div class="bar"><select id="wc-format">${wcOptions(wcPairs(["ZIP","JSON","Markdown","テキスト"]))}</select>${wcBtn("export","選択して出力")}</div></details>`;
 }
 
@@ -15,20 +15,16 @@ function wcOutputPanel(x){
 function wcPackage(x,w,include){
   const data={設定名:x.title,設定状態:x.status},images=[];
   const people=S.chars.filter(c=>x.people.includes(c.id));
-  const items=wcRefs().filter(r=>x.refs.includes(r.id)||people.some(c=>c.keyItems?.includes(r.id)));
+  const items=wcRefs().filter(r=>x.refs.includes(r.id));
   const variants=x.variants.map(v=>({地域:wcFind(w.regions,v.region)?.name||"共通",年代:v.era,時期:v.period,箱書き:wcFind(S.scenes,v.scene)?.title||"未確認",説明:v.text,画像:v.images.filter(id=>include(1)&&x.images.some(i=>i.id===id&&(include(10)||i.state==="採用")))}));
   const add=(k,a)=>data[k]=a.length?a:"未確認";
-  const picture=(o,id)=>images.push({id,title:o.imgTitles?.[id]||"未確認",source:o.title||o.name,state:"参考資料（採用状態未確認）"});
+  const picture=(o,id)=>(include(10)||o.imgStates?.[id]==="採用")&&images.push({id,title:o.imgTitles?.[id]||"未確認",source:o.title||o.name,state:o.imgStates?.[id]||"状態未確認"});
   if(include(0)){
     data.分類=x.cats.map(id=>wcTrail(w,id));data.概要=x.summary;data.タグ=x.tags;
     for(const k of wcDetails)if(![6,7,8,9,11].includes(wcDetails.indexOf(k))&&x[k])data[k]=x[k];
   }
   if(include(1))images.push(...x.images.filter(i=>include(10)||i.state==="採用"));
-  if(include(2))add("関連人物",people.map(({name,alias,actor,look,extra,other})=>{
-    const fields=Array.isArray(extra)?extra:[];
-    const values=pattern=>fields.filter(f=>pattern.test(f.k)&&f.v).map(f=>f.v).join("、");
-    return {人物名:name,別名:alias,モデル:values(/モデル/)||"未確認",俳優:actor||"未確認",容姿:look||"未確認",衣装:values(/衣装|服装|装束/)||"未確認",追加設定:extra,補足:other};
-  }));
+  if(include(2))add("関連人物",people.map(rpAppearance));
   if(include(3)){
     add("人物参考資料",people.map(c=>({人物名:c.name,画像:c.imgs?.length||"未確認"})));
     for(const c of people)for(const id of c.imgs||[])picture(c,id);
@@ -39,7 +35,7 @@ function wcPackage(x,w,include){
   }
   if(include(5))add("関連箱書き",S.scenes.filter(s=>wcBoxes(x).includes(s.id)).map(({title,event,place,time,memo,role})=>({title,event,place,time,memo,role})));
   if(include(6))for(const k of wcDetails.slice(8,10))data[k]=x[k];
-  if(include(7))add("歴史考証",x.evidence);
+  if(include(7))add("歴史考証",x.evidence.map(rpEvidence));
   if(include(8)){
     data.対象地域=wcRegions(x).map(id=>wcFind(w.regions,id)?.name);
     data.年代=x.era;data.物語内の時期=x.period||"未確認";
@@ -78,6 +74,7 @@ async function wcZip(files){
   for(const entry of files){
     const value=entry[1];
     const bytes=typeof value==="string"?encoder.encode(value):await value();
+    if(bytes===null)continue;
     const filename=encoder.encode(entry[0]);
     if(offset+bytes.length>0xffffff00||files.length>=65535)throw Error("容量が大きすぎます。出力項目を減らしてください。");
     const fields=header([20,2],[2048,2],[0,2],[0,2],[33,2],[wcCrc(bytes),4],[bytes.length,4],[bytes.length,4],[filename.length,2],[0,2]);
@@ -86,7 +83,7 @@ async function wcZip(files){
     offset+=30+filename.length+bytes.length;
     length+=46+filename.length;
   }
-  return new Blob([...body,...index,header([0x06054b50,4],[0,4],[files.length,2],[files.length,2],[length,4],[offset,4],[0,2])],{type:"application/zip"});
+  return new Blob([...body,...index,header([0x06054b50,4],[0,4],[index.length,2],[index.length,2],[length,4],[offset,4],[0,2])],{type:"application/zip"});
 }
 
 
@@ -109,7 +106,7 @@ async function wcOutput(x){
     const file="images/"+(n+1);
     const entry=[file,async()=>{
       wcProgress(`画像を収録中 ${n+1}/${ids.length}`);
-      const src=await wcOriginal(id);
+      const src=await rpOriginal(id,new AbortController().signal);
       const ext=src.match(/^data:image\/([a-z0-9]+)/i)?.[1]||"bin";
       entry[0]=file+"."+ext;
       for(const i of map)if(i.ファイル===file)i.ファイル=entry[0];
@@ -119,6 +116,7 @@ async function wcOutput(x){
     for(const i of images.filter(i=>i.id===id))map.push({ファイル:file,登録タイトル:i.title,採用状態:i.state,画像ID:id});
   }
   files.push(["ファイル対応表.json",async()=>new TextEncoder().encode(json(map))]);
+  files.push(["manifest.json",async()=>new TextEncoder().encode(json({作品ID:WL.cur,出力目的:"簡易出力",資料ID:x.id,版:x.revision,関連経路:{人物:x.people,資料:x.refs,箱書:wcBoxes(x)},画像:map,取得不能:[]}))]);
   wcDownload(await wcZip(files),name+".zip");
 }
 

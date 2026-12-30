@@ -20,7 +20,7 @@
  * キャッシュの保存先につける名前（バージョン）です。
  * アプリの画面やアイコンを大幅に更新したときは、この文字を変えると新しい内容が読み込まれます。
  */
-const CACHE_NAME = "sousaku-note-cache-v41";
+const CACHE_NAME = "sousaku-note-cache-v42";
 
 
 /**
@@ -33,6 +33,7 @@ const ASSETS_TO_CACHE = [
   "./search.js",
   "./world.js",
   "./world-export.js",
+  "./reference.js",
   "./style.css",
   "./manifest.webmanifest",
   "./icon-192.png",

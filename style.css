@@ -2130,3 +2130,35 @@ dialog.wc { width:min(94vw,920px); padding:clamp(10px,2vw,24px); }
 .wc img.wc-full { aspect-ratio:auto; }
 .wc footer { position:sticky; bottom:0; background:var(--surface); padding:10px; border-top:1px solid var(--line); }
 .wc pre { white-space:pre-wrap; }
+
+/* 出力画面は作品のテーマ色を継承し、狭い画面では選択欄を縦に並べます。 */
+.rp-launch { justify-content:flex-end; margin-bottom:8px; }
+dialog.rp { width:min(96vw,1050px); padding:0; overflow:auto; color:var(--ink); }
+.rp header,.rp footer { position:sticky; z-index:1; background:var(--surface); padding:10px 16px; }
+.rp header { top:0; border-bottom:1px solid var(--line); }
+.rp footer { bottom:0; border-top:1px solid var(--line); }
+.rp header button { margin-left:auto; }
+.rp fieldset { border:0; margin:0; min-width:0; padding:12px 16px; }
+.rp-grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+.rp-grid section { min-width:0; }
+.rp h3 { margin:10px 0; font-size:1em; }
+.rp select,.rp input[type=search] { min-width:0; max-width:100%; }
+.rp-list { max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:9px; padding:6px; }
+#rp-list { max-height:370px; }
+.rp-list label,.rp-tags label { display:flex; align-items:flex-start; gap:7px; padding:6px; cursor:pointer; overflow-wrap:anywhere; }
+.rp-list label:has(:checked),.rp-tags label:has(:checked) { background:color-mix(in srgb,var(--accent) 12%,var(--surface)); }
+.rp input[type=checkbox] { width:17px; height:17px; flex:none; }
+.rp-tags { display:flex; flex-wrap:wrap; margin:8px 0; gap:4px; }
+.rp details { padding:10px 0; border-top:1px solid var(--line); }
+.rp summary { cursor:pointer; font-weight:600; }
+.rp pre,#rp-status { white-space:pre-wrap; overflow-wrap:anywhere; max-height:40vh; overflow:auto; font:inherit; }
+#rp-status { max-height:10vh; }
+.rp [hidden] { display:none; }
+@media(max-width:700px) {
+  .rp-grid { grid-template-columns:1fr; gap:4px; }
+  .rp header { position:static; }
+  .rp-list,#rp-list { max-height:200px; }
+  .rp fieldset,.rp footer { padding:8px; }
+  .rp .bar>* { max-width:100%; min-width:0; }
+}
+
