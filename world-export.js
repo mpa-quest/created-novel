@@ -83,7 +83,9 @@ async function wcZip(files){
     offset+=30+filename.length+bytes.length;
     length+=46+filename.length;
   }
-  return new Blob([...body,...index,header([0x06054b50,4],[0,4],[index.length,2],[index.length,2],[length,4],[offset,4],[0,2])],{type:"application/zip"});
+  // 索引は1件が4つの部品に分かれます。終端の両方の件数には、実際に収録したファイル数を使います。
+  const count=body.length;
+  return new Blob([...body,...index,header([0x06054b50,4],[0,4],[count,2],[count,2],[length,4],[offset,4],[0,2])],{type:"application/zip"});
 }
 
 
